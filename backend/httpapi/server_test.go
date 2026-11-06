@@ -1241,6 +1241,26 @@ func TestQuotaAutoUsesAccountStopWindow(t *testing.T) {
 	}
 }
 
+func TestQuotaAutoNeverStopsWhenStopIntervalNegative(t *testing.T) {
+	f := newFixture(t)
+	f.activity.active = false
+	// stop_interval_minutes = -1:不活跃也照常打上游,不做空闲短路。
+	acc := f.accounts.data["kimi-1"]
+	acc.QuotaSettings = &account.QuotaSettings{StopIntervalMinutes: -1}
+	f.accounts.data["kimi-1"] = acc
+
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota?auto=1", adminKey, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("auto quota = %d: %s", rec.Code, rec.Body)
+	}
+	if f.quota.queries != 1 {
+		t.Errorf("空闲账号配 -1 后定时轮询应真实查询, Query 被调 %d 次", f.quota.queries)
+	}
+	if f.activity.idle != 0 {
+		t.Errorf("永不空闲停刷不应再调活跃判定, 记录窗口 = %v", f.activity.idle)
+	}
+}
+
 func TestQuotaAutoWithoutCacheFallsThrough(t *testing.T) {
 	f := newFixture(t)
 	f.activity.active = false

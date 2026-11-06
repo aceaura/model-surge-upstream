@@ -50,10 +50,13 @@ func (h handler) quota(w http.ResponseWriter, r *http.Request) {
 	// auto=1 是行内额度的定时轮询:账号空闲(停止查询间隔内无转发/对话
 	// 请求)就不再打上游,回过缓存(含过期),报告时刻自然变老表达"已停刷";
 	// 账号再来请求,下一轮自动恢复真实查询。首次加载与手动刷新不走此路。
-	if r.URL.Query().Get("auto") == "1" && h.Activity != nil && !h.Activity.Active(name, h.stopWindow(r, name)) {
-		if report, ok := h.Quota.Cached(name); ok {
-			writeJSON(w, http.StatusOK, report)
-			return
+	// stopWindow 返回负值表示账号配置了永不空闲停刷(-1),跳过短路。
+	if r.URL.Query().Get("auto") == "1" && h.Activity != nil {
+		if window := h.stopWindow(r, name); window >= 0 && !h.Activity.Active(name, window) {
+			if report, ok := h.Quota.Cached(name); ok {
+				writeJSON(w, http.StatusOK, report)
+				return
+			}
 		}
 	}
 	report, err := h.Quota.Query(r.Context(), name)
@@ -65,10 +68,17 @@ func (h handler) quota(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopWindow 取账号配置的停止查询间隔(quota_settings
-// stop_interval_minutes),未配置或账号不可读走默认窗口。
+// stop_interval_minutes),未配置或账号不可读走默认窗口;-1 返回负值,
+// 表示该账号永不因空闲停刷。
 func (h handler) stopWindow(r *http.Request, name string) time.Duration {
 	acc, err := h.Accounts.Get(r.Context(), name)
-	if err != nil || acc.QuotaSettings == nil || acc.QuotaSettings.StopIntervalMinutes <= 0 {
+	if err != nil || acc.QuotaSettings == nil {
+		return activity.DefaultIdleWindow
+	}
+	if acc.QuotaSettings.StopIntervalMinutes < 0 {
+		return -1
+	}
+	if acc.QuotaSettings.StopIntervalMinutes == 0 {
 		return activity.DefaultIdleWindow
 	}
 	return time.Duration(acc.QuotaSettings.StopIntervalMinutes) * time.Minute

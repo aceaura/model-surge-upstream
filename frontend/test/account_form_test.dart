@@ -2240,6 +2240,53 @@ void main() {
     expect(fieldText(tester, 'quota-stop-interval'), isEmpty);
   });
 
+  testWidgets('stop interval -1 submits never-stop for idle accounts', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountWithQuota,
+      client: recordingClient(captured),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('quota-stop-interval')),
+      '-1',
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    final body = jsonDecode(captured.single) as Map<String, dynamic>;
+    expect(body['quota_settings'], {
+      'auto_interval_minutes': 5,
+      'stop_interval_minutes': -1,
+    }, reason: '-1=不活跃也持续自动刷新,原样提交');
+  });
+
+  testWidgets('editing a never-stop account shows -1 in the stop field', (
+    tester,
+  ) async {
+    final neverStop = Account.fromJson(const {
+      'name': 'ds-5',
+      'provider_id': 'deepseek.global.api.standard',
+      'credential': {'kind': 'api_key', 'api_key': 'sk-s***t'},
+      'base_url': '',
+      'enabled': true,
+      'quota_settings': {'auto_interval_minutes': 5, 'stop_interval_minutes': -1},
+    });
+    await pumpForm(tester, editing: neverStop);
+
+    expect(
+      fieldText(tester, 'quota-stop-interval'),
+      '-1',
+      reason: '-1 是合法配置,回显不能被当成未配置清空',
+    );
+  });
+
   testWidgets('edit clearing the intervals sends an explicit empty object', (
     tester,
   ) async {

@@ -40,8 +40,8 @@ func TestValidateRejects(t *testing.T) {
 		"mismatched kind":  {Input{Name: "a", ProviderID: "kimi.global.subscribe.coding", Credential: credential.Credential{Kind: "oauth_refresh"}}, apperr.InvalidCredential},
 		"auto interval out of range": {Input{Name: "a", ProviderID: "kimi.global.subscribe.coding", Credential: apiKey("sk-x-secret"),
 			QuotaSettings: &QuotaSettings{AutoIntervalMinutes: 1441}}, apperr.InvalidRequest},
-		"stop interval negative": {Input{Name: "a", ProviderID: "kimi.global.subscribe.coding", Credential: apiKey("sk-x-secret"),
-			QuotaSettings: &QuotaSettings{StopIntervalMinutes: -1}}, apperr.InvalidRequest},
+		"stop interval out of range": {Input{Name: "a", ProviderID: "kimi.global.subscribe.coding", Credential: apiKey("sk-x-secret"),
+			QuotaSettings: &QuotaSettings{StopIntervalMinutes: -2}}, apperr.InvalidRequest},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -80,6 +80,17 @@ func TestValidateQuotaSettingsAccepted(t *testing.T) {
 	}
 	if acc.QuotaSettings.AutoIntervalMinutes != 5 || acc.QuotaSettings.StopIntervalMinutes != 8 {
 		t.Errorf("quota_settings = %+v", acc.QuotaSettings)
+	}
+}
+
+func TestValidateStopIntervalNeverStopAccepted(t *testing.T) {
+	acc, err := validate(Input{Name: "a", ProviderID: "kimi.global.subscribe.coding", Credential: apiKey("sk-x-secret"),
+		QuotaSettings: &QuotaSettings{StopIntervalMinutes: -1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc.QuotaSettings.StopIntervalMinutes != -1 {
+		t.Errorf("stop_interval_minutes = %d, want -1(永不因空闲停刷)", acc.QuotaSettings.StopIntervalMinutes)
 	}
 }
 

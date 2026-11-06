@@ -389,8 +389,8 @@ func validate(in Input) (Account, error) {
 		if s.AutoIntervalMinutes < 0 || s.AutoIntervalMinutes > 1440 {
 			return Account{}, apperr.New(apperr.InvalidRequest, "quota_settings auto_interval_minutes must be between 0 and 1440")
 		}
-		if s.StopIntervalMinutes < 0 || s.StopIntervalMinutes > 1440 {
-			return Account{}, apperr.New(apperr.InvalidRequest, "quota_settings stop_interval_minutes must be between 0 and 1440")
+		if s.StopIntervalMinutes < -1 || s.StopIntervalMinutes > 1440 {
+			return Account{}, apperr.New(apperr.InvalidRequest, "quota_settings stop_interval_minutes must be -1 or between 0 and 1440")
 		}
 		in.QuotaSettings = &s
 	}

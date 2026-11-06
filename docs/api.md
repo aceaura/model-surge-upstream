@@ -251,7 +251,7 @@ Authorization: Bearer <密钥>
 | `quota_settings` | object | 开关已表态或两个间隔非全 0 时 | 账号级额度查询配置；查询本身恒由 provider 的 Go 内置实现完成（见 3.6），这里承载总开关与调度间隔 |
 | `quota_settings.enabled` | bool | 显式关闭时 | 实时额度查询总开关；**字段缺席等同开启**（老账号无此字段，默认行为不变）。`false` 时 `GET /admin/accounts/{name}/quota` 不打上游，直接回 `queryable:false` 空报告 |
 | `quota_settings.auto_interval_minutes` | int | 非 0 时 | 客户端自动刷新间隔；`0` 表示不自动刷。取值 0–1440 |
-| `quota_settings.stop_interval_minutes` | int | 非 0 时 | 账号无请求超过该间隔后自动刷新停打上游；`0` 走默认 5 分钟。取值 0–1440 |
+| `quota_settings.stop_interval_minutes` | int | 非 0 时 | 账号无请求超过该间隔后自动刷新停打上游；`0` 走默认 5 分钟；`-1` 表示永不因空闲停刷，不活跃也照常打上游。取值 -1 或 0–1440 |
 | `enabled` | bool | 恒有 | `false` 时其下所有模型在 resolve 中返回 `409 account_disabled` |
 | `created_at` | time | 恒有 | 创建时刻 |
 | `updated_at` | time | 恒有 | 最后更新时刻 |

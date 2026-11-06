@@ -403,7 +403,7 @@ class _AccountFormState extends State<AccountForm> {
   /// 调度间隔初值:已有配置(编辑/拷贝)按存储值回显,0=留空走后端
   /// 默认;全新表单两个间隔一上来都填 5(与后端默认一致,让用户看见默认值)。
   String _initialInterval(int stored) {
-    if (stored > 0) return '$stored';
+    if (stored != 0) return '$stored';
     return (_editing == null && widget.copyFrom == null) ? '5' : '';
   }
 
@@ -1517,10 +1517,10 @@ class _AccountFormState extends State<AccountForm> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: '不活跃停止查询间隔(分钟)',
-                    hintText: '默认5分钟',
+                    hintText: '0=默认5分钟 -1=不活跃也刷新',
                     border: OutlineInputBorder(),
                   ),
-                  validator: _intRangeValidator(0, 1440),
+                  validator: _intRangeValidator(-1, 1440),
                 ),
               ),
             ],

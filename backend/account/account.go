@@ -19,7 +19,8 @@ type QuotaSettings struct {
 	// AutoIntervalMinutes 客户端自动刷新间隔,0 表示不自动刷。
 	AutoIntervalMinutes int `json:"auto_interval_minutes,omitempty"`
 	// StopIntervalMinutes 账号无请求超过该间隔后,自动刷新停打上游
-	// (0 走默认 5 分钟),下一次请求到达自动恢复。
+	// (0 走默认 5 分钟),下一次请求到达自动恢复;-1 表示永不因空闲
+	// 停刷,不活跃也照常打上游。
 	StopIntervalMinutes int `json:"stop_interval_minutes,omitempty"`
 }
 
