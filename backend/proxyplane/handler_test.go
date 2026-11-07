@@ -2,13 +2,16 @@ package proxyplane
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aceaura/model-surge-upstream/backend/apperr"
@@ -236,6 +239,223 @@ func doRequest(t *testing.T, h http.Handler, method, path string, headers map[st
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestKimiRemoteImageURLInlining(t *testing.T) {
+	const encodedPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zq2cAAAAASUVORK5CYII="
+	png, err := base64.StdEncoding.DecodeString(encodedPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	}))
+	defer imageServer.Close()
+
+	cap := &captured{}
+	modelServer := httptest.NewServer(cap.handler(http.StatusOK, `{"ok":true}`))
+	defer modelServer.Close()
+	target := resolve.ResolvedTarget{
+		ModelID: "kimi-2/k3-256k", Account: "kimi-2", ProviderID: "kimi.global.subscribe.coding",
+		Protocol: provider.ProtocolChatCompletions, BaseURL: modelServer.URL, NativeModel: "k3.1-pro",
+		Defaults: json.RawMessage(`{"temperature":0.9,"top_p":0.4}`), Overrides: json.RawMessage(`{"top_p":0.7}`),
+		Strip: []string{"remove_me"},
+	}
+	h := NewHandler(testKey, fakeResolver{targets: map[string]resolve.ResolvedTarget{target.ModelID: target}}, nil)
+	h.imageClient = imageServer.Client()
+	body, _ := json.Marshal(map[string]any{
+		"model": target.ModelID, "temperature": 0.25, "remove_me": "client",
+		"stream_options": map[string]any{"include_usage": false, "custom": "keep"},
+		"messages": []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "text", "text": "look"},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageServer.URL + "/screenshot.png"}},
+		}}},
+	})
+	rec := doRequest(t, h, http.MethodPost, "/v1/chat/completions",
+		map[string]string{"Authorization": "Bearer " + testKey}, string(body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("proxy status=%d: %s", rec.Code, rec.Body.String())
+	}
+	raw, _, _ := cap.snapshot()
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	messages := got["messages"].([]any)
+	content := messages[0].(map[string]any)["content"].([]any)
+	imageURL := content[1].(map[string]any)["image_url"].(map[string]any)["url"]
+	if want := "data:image/png;base64," + encodedPNG; imageURL != want {
+		t.Fatalf("image_url=%v, want %q", imageURL, want)
+	}
+	if got["model"] != "k3.1-pro" || content[0].(map[string]any)["text"] != "look" ||
+		got["temperature"] != 0.25 || got["top_p"] != 0.7 || got["remove_me"] != nil {
+		t.Fatalf("request fields changed: %#v", got)
+	}
+	options := got["stream_options"].(map[string]any)
+	if options["include_usage"] != false || options["custom"] != "keep" {
+		t.Fatalf("stream_options=%#v", options)
+	}
+}
+
+func imageRequestBody(t *testing.T, model, rawURL string) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"model": model,
+		"messages": []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "text", "text": "look"},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": rawURL}},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func capturedImageURL(t *testing.T, raw []byte) string {
+	t.Helper()
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	messages := got["messages"].([]any)
+	content := messages[0].(map[string]any)["content"].([]any)
+	return content[1].(map[string]any)["image_url"].(map[string]any)["url"].(string)
+}
+
+func TestKimiRemoteImagePreprocessingScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, providerID, protocol, path, rawURL string
+	}{
+		{name: "existing data URL", providerID: "kimi.global.subscribe.coding", protocol: provider.ProtocolChatCompletions, path: "/v1/chat/completions", rawURL: "data:image/png;base64,aGVsbG8="},
+		{name: "non HTTP scheme", providerID: "kimi.global.subscribe.coding", protocol: provider.ProtocolChatCompletions, path: "/v1/chat/completions", rawURL: "file:///tmp/image.png"},
+		{name: "non Kimi chat", providerID: "openai.global.api.standard", protocol: provider.ProtocolChatCompletions, path: "/v1/chat/completions", rawURL: "REMOTE/image.png"},
+		{name: "Kimi anthropic", providerID: "kimi.global.subscribe.coding", protocol: provider.ProtocolAnthropic, path: "/v1/messages", rawURL: "REMOTE/image.png"},
+		{name: "responses", providerID: "openai.global.api.standard", protocol: provider.ProtocolResponses, path: "/v1/responses", rawURL: "REMOTE/image.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var imageHits atomic.Int32
+			imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				imageHits.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer imageServer.Close()
+			cap := &captured{}
+			modelServer := httptest.NewServer(cap.handler(http.StatusOK, `{"ok":true}`))
+			defer modelServer.Close()
+			target := resolve.ResolvedTarget{
+				ModelID: "alias", ProviderID: tc.providerID, Protocol: tc.protocol,
+				BaseURL: modelServer.URL, NativeModel: "native",
+			}
+			h := NewHandler(testKey, fakeResolver{targets: map[string]resolve.ResolvedTarget{"alias": target}}, nil)
+			h.imageClient = imageServer.Client()
+			rawURL := strings.Replace(tc.rawURL, "REMOTE", imageServer.URL, 1)
+			rec := doRequest(t, h, http.MethodPost, tc.path,
+				map[string]string{"Authorization": "Bearer " + testKey, "x-api-key": testKey}, imageRequestBody(t, "alias", rawURL))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("proxy status=%d: %s", rec.Code, rec.Body.String())
+			}
+			raw, _, _ := cap.snapshot()
+			if got := capturedImageURL(t, raw); got != rawURL {
+				t.Fatalf("image_url=%q, want unchanged %q", got, rawURL)
+			}
+			if imageHits.Load() != 0 {
+				t.Fatalf("unexpected image downloads=%d", imageHits.Load())
+			}
+		})
+	}
+}
+
+func TestKimiRemoteImageFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   []byte
+	}{
+		{name: "download status", status: http.StatusNotFound, body: []byte("missing")},
+		{name: "not an image", status: http.StatusOK, body: []byte("plain text")},
+		{name: "too large", status: http.StatusOK, body: make([]byte, maxRemoteImageBytes+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(tc.body)
+			}))
+			defer imageServer.Close()
+			cap := &captured{}
+			modelServer := httptest.NewServer(cap.handler(http.StatusOK, `{"ok":true}`))
+			defer modelServer.Close()
+			target := resolve.ResolvedTarget{
+				ModelID: "alias", ProviderID: "kimi.global.subscribe.coding", Protocol: provider.ProtocolChatCompletions,
+				BaseURL: modelServer.URL, NativeModel: "native",
+			}
+			h := NewHandler(testKey, fakeResolver{targets: map[string]resolve.ResolvedTarget{"alias": target}}, nil)
+			h.imageClient = imageServer.Client()
+			rec := doRequest(t, h, http.MethodPost, "/v1/chat/completions", map[string]string{"Authorization": "Bearer " + testKey},
+				imageRequestBody(t, "alias", imageServer.URL+"/image.png?Signature=secret"))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid remote image") {
+				t.Fatalf("proxy status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "Signature=secret") {
+				t.Fatalf("signed URL leaked: %s", rec.Body.String())
+			}
+			if raw, _, _ := cap.snapshot(); len(raw) != 0 {
+				t.Fatalf("model upstream called with %s", raw)
+			}
+		})
+	}
+}
+
+func TestKimiRemoteImageRejectsPrivateAddress(t *testing.T) {
+	var imageHits atomic.Int32
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		imageHits.Add(1)
+		_, _ = w.Write([]byte("not reached"))
+	}))
+	defer imageServer.Close()
+	cap := &captured{}
+	modelServer := httptest.NewServer(cap.handler(http.StatusOK, `{"ok":true}`))
+	defer modelServer.Close()
+	target := resolve.ResolvedTarget{
+		ModelID: "alias", ProviderID: "kimi.global.subscribe.coding", Protocol: provider.ProtocolChatCompletions,
+		BaseURL: modelServer.URL, NativeModel: "native",
+	}
+	h := NewHandler(testKey, fakeResolver{targets: map[string]resolve.ResolvedTarget{"alias": target}}, nil)
+	rec := doRequest(t, h, http.MethodPost, "/v1/chat/completions", map[string]string{"Authorization": "Bearer " + testKey},
+		imageRequestBody(t, "alias", imageServer.URL+"/image.png"))
+	if rec.Code != http.StatusBadRequest || imageHits.Load() != 0 {
+		t.Fatalf("proxy status=%d image hits=%d body=%s", rec.Code, imageHits.Load(), rec.Body.String())
+	}
+	if raw, _, _ := cap.snapshot(); len(raw) != 0 {
+		t.Fatalf("model upstream called with %s", raw)
+	}
+	if newRemoteImageClient().Timeout != remoteImageTimeout {
+		t.Fatal("remote image client has no bounded timeout")
+	}
+}
+
+func TestPublicRemoteImageIP(t *testing.T) {
+	for _, tc := range []struct {
+		ip   string
+		want bool
+	}{
+		{ip: "8.8.8.8", want: true},
+		{ip: "2606:4700:4700::1111", want: true},
+		{ip: "127.0.0.1"},
+		{ip: "10.0.0.1"},
+		{ip: "192.168.1.1"},
+		{ip: "fc00::1"},
+		{ip: "169.254.169.254"},
+		{ip: "fe80::1"},
+		{ip: "224.0.0.1"},
+		{ip: "0.0.0.0"},
+		{ip: "::"},
+	} {
+		if got := publicRemoteImageIP(net.ParseIP(tc.ip)); got != tc.want {
+			t.Errorf("publicRemoteImageIP(%s)=%v, want %v", tc.ip, got, tc.want)
+		}
+	}
 }
 
 // 显式写入格式接管:effort_format=chat_completions 时命中档写顶层

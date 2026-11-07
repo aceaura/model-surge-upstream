@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,6 +34,11 @@ import (
 // 限制只为挡住误传的大文件，不为裁剪正常流量。
 const bodyLimit = 32 << 20
 
+const (
+	maxRemoteImageBytes = 4 << 20
+	remoteImageTimeout  = 15 * time.Second
+)
+
 var (
 	streamKeepaliveInitialDelay = 30 * time.Second
 	streamKeepaliveInterval     = 15 * time.Second
@@ -48,10 +55,11 @@ const (
 )
 
 type Handler struct {
-	key      []byte
-	resolver Resolver
-	client   *http.Client
-	sink     UsageSink
+	key         []byte
+	resolver    Resolver
+	client      *http.Client
+	imageClient *http.Client
+	sink        UsageSink
 	// invalidator 作废 OAuth 账号当前 access_token;nil 表示未装配
 	// OAuth(遇 oauth 账号 401 时只能透传,不能刷新重试)。
 	invalidator Invalidator
@@ -86,10 +94,11 @@ func NewHandler(apiKey string, resolver Resolver, sink UsageSink) *Handler {
 	// 不设整体超时：流式响应可能持续数分钟，生命周期由客户端断开控制。
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	return &Handler{
-		key:      []byte(apiKey),
-		resolver: resolver,
-		client:   &http.Client{Transport: kiro.NewTransport(tr)},
-		sink:     sink,
+		key:         []byte(apiKey),
+		resolver:    resolver,
+		client:      &http.Client{Transport: kiro.NewTransport(tr)},
+		imageClient: newRemoteImageClient(),
+		sink:        sink,
 	}
 }
 
@@ -202,6 +211,98 @@ func bearerToken(r *http.Request) string {
 	return strings.TrimSpace(raw[7:])
 }
 
+func newRemoteImageClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	// Resolve and dial explicitly so redirects and DNS answers cannot reach private services.
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		var lastErr error
+		for _, candidate := range ips {
+			if !publicRemoteImageIP(candidate.IP) {
+				continue
+			}
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.IP.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, errors.New("image host has no public address")
+	}
+	return &http.Client{Transport: tr, Timeout: remoteImageTimeout}
+}
+
+func publicRemoteImageIP(ip net.IP) bool {
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() &&
+		!ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
+}
+
+func (h *Handler) inlineKimiRemoteImages(ctx context.Context, body map[string]any) error {
+	messages, _ := body["messages"].([]any)
+	for _, rawMessage := range messages {
+		message, _ := rawMessage.(map[string]any)
+		content, _ := message["content"].([]any)
+		for _, rawBlock := range content {
+			block, _ := rawBlock.(map[string]any)
+			if block["type"] != "image_url" {
+				continue
+			}
+			image, _ := block["image_url"].(map[string]any)
+			rawURL, _ := image["url"].(string)
+			if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+				continue
+			}
+			raw, media, err := h.downloadRemoteImage(ctx, rawURL)
+			if err != nil {
+				return apperr.Wrap(apperr.InvalidRequest, "invalid remote image", err)
+			}
+			image["url"] = "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(raw)
+		}
+	}
+	return nil
+}
+
+func (h *Handler) downloadRemoteImage(ctx context.Context, rawURL string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", errors.New("invalid image URL")
+	}
+	resp, err := h.imageClient.Do(req)
+	if err != nil {
+		return nil, "", errors.New("image download failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("image download returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteImageBytes+1))
+	if err != nil {
+		return nil, "", errors.New("read image failed")
+	}
+	if len(raw) > maxRemoteImageBytes {
+		return nil, "", fmt.Errorf("image exceeds %d bytes", maxRemoteImageBytes)
+	}
+	media := http.DetectContentType(raw)
+	switch media {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return raw, media, nil
+	default:
+		return nil, "", fmt.Errorf("unsupported image media type %q", media)
+	}
+}
+
 // forwardWithBodyModel 处理 anthropic/openai 两族：模型别名在请求体的
 // model 字段里。解析 → 校验协议 → 改写 model → 合并参数 → 透传。
 func (h *Handler) forwardWithBodyModel(w http.ResponseWriter, r *http.Request, fam family, suffix, wantProtocol string) {
@@ -277,6 +378,12 @@ func (h *Handler) forwardWithBodyModel(w http.ResponseWriter, r *http.Request, f
 	// 清除配置最后施加:请求体定稿后按点路径整键删除,优先级高于
 	// defaults/overrides 与协议整形,是剔除上游不收字段的最终手段。
 	strip.Apply(merged, target.Strip)
+	if target.ProviderID == "kimi.global.subscribe.coding" && wantProtocol == provider.ProtocolChatCompletions {
+		if err := h.inlineKimiRemoteImages(r.Context(), merged); err != nil {
+			writeFamilyError(w, fam, err)
+			return
+		}
+	}
 	h.forward(w, r, fam, target, suffix, merged)
 }
 
