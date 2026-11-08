@@ -26,6 +26,7 @@ class ConfirmDialog extends StatelessWidget {
     this.confirmLabel = '删除',
     this.cancelLabel = '取消',
     this.severity = ConfirmSeverity.danger,
+    this.showCloseButton = false,
   });
 
   final String title;
@@ -37,6 +38,9 @@ class ConfirmDialog extends StatelessWidget {
 
   /// 严重程度,默认 [ConfirmSeverity.danger]。
   final ConfirmSeverity severity;
+
+  /// 是否在色带右上角显示 X。X 等同取消:回传 null 且不做任何操作。
+  final bool showCloseButton;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +57,7 @@ class ConfirmDialog extends StatelessWidget {
         icon: isDanger ? Icons.warning_amber_rounded : Icons.error_outline,
         background: isDanger ? t.dangerSoft : t.warnSoft,
         foreground: isDanger ? t.dangerInk : t.warnInk,
+        onClose: showCloseButton ? () => Navigator.of(context).pop() : null,
       ),
       content: Text(message),
       actions: [

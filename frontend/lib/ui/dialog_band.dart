@@ -13,6 +13,7 @@ class DialogBand extends StatelessWidget {
     required this.icon,
     required this.background,
     required this.foreground,
+    this.onClose,
   });
 
   final String title;
@@ -23,6 +24,9 @@ class DialogBand extends StatelessWidget {
 
   /// 图标与标题色(如 tokens.dangerInk / warnInk / dim)。
   final Color foreground;
+
+  /// 非空时在色带右端显示关闭按钮(X),点击即取消该弹窗。
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +47,17 @@ class DialogBand extends StatelessWidget {
               ),
             ),
           ),
+          if (onClose != null)
+            IconButton(
+              key: const ValueKey('dialog-close'),
+              tooltip: '关闭',
+              onPressed: onClose,
+              icon: Icon(Icons.close_rounded, size: 18, color: foreground),
+              splashRadius: 16,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            ),
         ],
       ),
     );

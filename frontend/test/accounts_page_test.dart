@@ -588,6 +588,18 @@ void main() {
     expect(updates.single.containsKey('update_models'), isFalse);
   });
 
+  testWidgets('账号联动确认框右上角 X 取消本次启停', (tester) async {
+    final updates = await pumpTogglePage(tester, enabled: false, modelCount: 2);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('dialog-close')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dialog-close')));
+    await tester.pumpAndSettle();
+    expect(find.text('该账号关联 2 个模型，是否同时打开全部模型？'), findsNothing);
+    expect(updates, isEmpty, reason: 'X 等同取消,账号保持原状不提交');
+  });
+
   testWidgets('启用无模型账号不弹框', (tester) async {
     final updates = await pumpTogglePage(tester, enabled: false, modelCount: 0);
     await tester.tap(find.byType(Switch));

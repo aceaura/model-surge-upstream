@@ -92,4 +92,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, isTrue);
   });
+
+  testWidgets('默认不显示右上角 X', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(),
+      home: const Scaffold(
+        body: ConfirmDialog(title: '删除会话', message: '不可恢复。'),
+      ),
+    ));
+    expect(find.byKey(const ValueKey('dialog-close')), findsNothing);
+  });
+
+  testWidgets('showCloseButton 显示 X,X 回传 null 等同取消', (tester) async {
+    bool? result = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(),
+      home: Scaffold(
+        body: Builder(
+          builder: (ctx) => TextButton(
+            onPressed: () async {
+              result = await showDialog<bool>(
+                context: ctx,
+                builder: (_) => const ConfirmDialog(
+                  title: '打开账号 ds-1？',
+                  message: '该账号关联 2 个模型，是否同时打开全部模型？',
+                  confirmLabel: '同时打开',
+                  cancelLabel: '仅打开账号',
+                  severity: ConfirmSeverity.warning,
+                  showCloseButton: true,
+                ),
+              );
+            },
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('dialog-close')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dialog-close')));
+    await tester.pumpAndSettle();
+    expect(result, isNull, reason: 'X 回传 null,调用方据此放弃启停');
+  });
 }

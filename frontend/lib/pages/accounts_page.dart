@@ -191,17 +191,20 @@ class _AccountsPageState extends State<AccountsPage> {
       if (!mounted) return;
       if (modelCount > 0) {
         final action = enabled ? '打开' : '关闭';
-        updateModels = await showDialog<bool>(
-              context: context,
-              builder: (context) => ConfirmDialog(
-                title: '$action账号 ${account.name}？',
-                message: '该账号关联 $modelCount 个模型，是否同时$action全部模型？',
-                confirmLabel: '同时$action',
-                cancelLabel: '仅$action账号',
-                severity: ConfirmSeverity.warning,
-              ),
-            ) ??
-            false;
+        final choice = await showDialog<bool>(
+          context: context,
+          builder: (context) => ConfirmDialog(
+            title: '$action账号 ${account.name}？',
+            message: '该账号关联 $modelCount 个模型，是否同时$action全部模型？',
+            confirmLabel: '同时$action',
+            cancelLabel: '仅$action账号',
+            severity: ConfirmSeverity.warning,
+            showCloseButton: true,
+          ),
+        );
+        // X、遮罩或 Esc 关闭 = 取消本次启停,账号保持原状。
+        if (choice == null) return;
+        updateModels = choice;
       }
       if (!mounted) return;
       await widget.client.updateAccount(
