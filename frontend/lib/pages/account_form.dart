@@ -1517,13 +1517,19 @@ class _AccountFormState extends State<AccountForm> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: '不活跃停止查询间隔(分钟)',
-                    hintText: '0=默认5分钟 -1=不活跃也刷新',
+                    hintText: '-1=不活跃也刷新',
                     border: OutlineInputBorder(),
                   ),
                   validator: _intRangeValidator(-1, 1440),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '不活跃停止间隔填 -1 表示账号没有请求也照常刷新(永不停刷);'
+            '填 0 走默认 5 分钟。自动间隔填 0 则不自动刷新。',
+            style: TextStyle(fontSize: 11.5, color: context.tokens.faint),
           ),
           if (providerVendor(_providerId ?? '') == 'kimi') ...[
             const SizedBox(height: 20),

@@ -2240,6 +2240,15 @@ void main() {
     expect(fieldText(tester, 'quota-stop-interval'), isEmpty);
   });
 
+  testWidgets('停止间隔的 -1 用法常驻可见,不靠聚焦 hint', (tester) async {
+    await pumpForm(tester, editing: account);
+    expect(
+      find.textContaining('-1 表示账号没有请求也照常刷新'),
+      findsOneWidget,
+      reason: '空输入框有 label 占位时 hint 不显示,永不停刷用法必须常驻说明',
+    );
+  });
+
   testWidgets('stop interval -1 submits never-stop for idle accounts', (
     tester,
   ) async {
