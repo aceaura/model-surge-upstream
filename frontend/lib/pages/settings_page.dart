@@ -136,7 +136,7 @@ class _SettingsPageState extends State<SettingsPage> {
           controller: _baseUrl,
           decoration: const InputDecoration(
             labelText: '服务地址',
-            hintText: 'http://127.0.0.1:8080',
+            hintText: 'http://127.0.0.1:12344',
             border: OutlineInputBorder(),
           ),
         ),

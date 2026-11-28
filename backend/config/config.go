@@ -19,7 +19,7 @@ type Config struct {
 }
 
 const (
-	defaultListen   = ":8080"
+	defaultListen   = ":12344"
 	defaultCacheTTL = 5 * time.Minute
 	defaultQuotaTTL = 60 * time.Second
 )

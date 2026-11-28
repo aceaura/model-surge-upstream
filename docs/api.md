@@ -38,7 +38,7 @@
 http://<host>:<port>
 ```
 
-默认监听 `:8080`（环境变量 `MSU_LISTEN`，见附录 A）。
+默认监听 `:12344`（环境变量 `MSU_LISTEN`，见附录 A）。
 
 ### 2.2 认证
 
@@ -409,7 +409,7 @@ GET /healthz
 **示例**：
 
 ```bash
-curl http://localhost:8080/healthz
+curl http://localhost:12344/healthz
 ```
 
 ```json
@@ -443,7 +443,7 @@ GET /admin/providers
 **示例**：
 
 ```bash
-curl http://localhost:8080/admin/providers \
+curl http://localhost:12344/admin/providers \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -487,7 +487,7 @@ GET /admin/accounts
 **示例**：
 
 ```bash
-curl http://localhost:8080/admin/accounts \
+curl http://localhost:12344/admin/accounts \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -550,7 +550,7 @@ POST /admin/accounts
 **示例**：
 
 ```bash
-curl -X POST http://localhost:8080/admin/accounts \
+curl -X POST http://localhost:12344/admin/accounts \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name":"ds-1","provider_id":"deepseek.global.api.standard","api_key":"sk-…"}'
@@ -588,7 +588,7 @@ GET /admin/accounts/{name}
 **示例**：
 
 ```bash
-curl http://localhost:8080/admin/accounts/ds-1 \
+curl http://localhost:12344/admin/accounts/ds-1 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -665,7 +665,7 @@ PUT /admin/accounts/{name}
 **示例**（关闭账号开关；因替换语义，须把当前有效的 `base_url` 与 `headers` 一并带回，否则会被清空）：
 
 ```bash
-curl -X PUT http://localhost:8080/admin/accounts/ds-1 \
+curl -X PUT http://localhost:12344/admin/accounts/ds-1 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"provider_id":"deepseek.global.api.standard","base_url":"https://api.deepseek.com","headers":{},"enabled":false}'
@@ -674,7 +674,7 @@ curl -X PUT http://localhost:8080/admin/accounts/ds-1 \
 **示例**（仅轮换 API key，其余字段按当前值原样带回）：
 
 ```bash
-curl -X PUT http://localhost:8080/admin/accounts/ds-1 \
+curl -X PUT http://localhost:12344/admin/accounts/ds-1 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"provider_id":"deepseek.global.api.standard","api_key":"sk-new-…","base_url":"https://api.deepseek.com","headers":{},"enabled":true}'
@@ -709,7 +709,7 @@ DELETE /admin/accounts/{name}
 **示例**：
 
 ```bash
-curl -X DELETE http://localhost:8080/admin/accounts/ds-1 \
+curl -X DELETE http://localhost:12344/admin/accounts/ds-1 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -744,7 +744,7 @@ GET /admin/accounts/{name}/quota
 **示例**（DeepSeek 风格：余额 + 响应头速率窗口）：
 
 ```bash
-curl http://localhost:8080/admin/accounts/ds-1/quota \
+curl http://localhost:12344/admin/accounts/ds-1/quota \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -810,7 +810,7 @@ GET /admin/accounts/{name}/upstream-models
 **示例**：
 
 ```bash
-curl http://localhost:8080/admin/accounts/ds-1/upstream-models \
+curl http://localhost:12344/admin/accounts/ds-1/upstream-models \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -855,7 +855,7 @@ GET /admin/models?account={name}
 **示例**：
 
 ```bash
-curl "http://localhost:8080/admin/models?account=ds-1" \
+curl "http://localhost:12344/admin/models?account=ds-1" \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -916,7 +916,7 @@ POST /admin/models
 **示例**：
 
 ```bash
-curl -X POST http://localhost:8080/admin/models \
+curl -X POST http://localhost:12344/admin/models \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -960,7 +960,7 @@ GET /admin/models/{id...}
 **示例**（模型 id 含 `/`，通配路由整段匹配）：
 
 ```bash
-curl http://localhost:8080/admin/models/ds-1/v4 \
+curl http://localhost:12344/admin/models/ds-1/v4 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -1018,7 +1018,7 @@ PUT /admin/models/{id...}
 **示例**（只把 `max_tokens` 从 8192 调到 16384；因替换语义，`defaults`、`enabled` 等其余替换字段须一并带回当前值）：
 
 ```bash
-curl -X PUT http://localhost:8080/admin/models/ds-1/v4 \
+curl -X PUT http://localhost:12344/admin/models/ds-1/v4 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -1054,7 +1054,7 @@ DELETE /admin/models/{id...}
 **示例**：
 
 ```bash
-curl -X DELETE http://localhost:8080/admin/models/ds-1/v4 \
+curl -X DELETE http://localhost:12344/admin/models/ds-1/v4 \
   -H "Authorization: Bearer $MSU_ADMIN_KEY"
 ```
 
@@ -1141,7 +1141,7 @@ POST /admin/accounts/reorder
 **示例**：
 
 ```bash
-curl -X POST http://localhost:8080/admin/accounts/reorder \
+curl -X POST http://localhost:12344/admin/accounts/reorder \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -d '{"names":["kimi-2","kimi-1","ds-1"]}'
 ```
@@ -1176,7 +1176,7 @@ POST /admin/models/reorder
 **示例**：
 
 ```bash
-curl -X POST http://localhost:8080/admin/models/reorder \
+curl -X POST http://localhost:12344/admin/models/reorder \
   -H "Authorization: Bearer $MSU_ADMIN_KEY" \
   -d '{"ids":["kimi-1/k2","ds-1/v4"]}'
 ```
@@ -1236,21 +1236,21 @@ anthropic 与 openai 客户端都打 `GET /v1/models`，按放钥位置分族：
 MSU_ADMIN_KEY=admin-key docker compose up -d
 
 # 1. 看有哪些内置 provider
-curl http://localhost:8080/admin/providers \
+curl http://localhost:12344/admin/providers \
   -H "Authorization: Bearer admin-key"
 
 # 2. 建账号
-curl -X POST http://localhost:8080/admin/accounts \
+curl -X POST http://localhost:12344/admin/accounts \
   -H "Authorization: Bearer admin-key" -H "Content-Type: application/json" \
   -d '{"name":"ds-1","provider_id":"deepseek.global.api.standard","api_key":"sk-…"}'
 
 # 3. 建模型
-curl -X POST http://localhost:8080/admin/models \
+curl -X POST http://localhost:12344/admin/models \
   -H "Authorization: Bearer admin-key" -H "Content-Type: application/json" \
   -d '{"id":"ds-1/v4","account":"ds-1","native_model":"deepseek-v4.1-flash","protocol":"chat_completions","defaults":{"temperature":0.6},"overrides":{"max_tokens":8192}}'
 
 # 4. 启用代理转发面（Compose 已映射 12345，容器外访问须开放监听）
-curl -X PUT http://localhost:8080/admin/proxy-settings \
+curl -X PUT http://localhost:12344/admin/proxy-settings \
   -H "Authorization: Bearer admin-key" -H "Content-Type: application/json" \
   -d '{"api_key":"proxy-key","port":12345,"lan_open":true}'
 
@@ -1269,7 +1269,7 @@ AI 客户端将 Base URL 指向转发面监听地址、使用 `proxy-key`，即�
 |---|---|---|---|
 | `MSU_PG_DSN` | 是 | — | PostgreSQL 连接串，如 `postgres://msu:msu@localhost:5432/msu` |
 | `MSU_ADMIN_KEY` | 是 | — | 管理面密钥；**无默认值**，缺失时进程拒绝启动 |
-| `MSU_LISTEN` | 否 | `:8080` | HTTP 监听地址 |
+| `MSU_LISTEN` | 否 | `:12344` | HTTP 监听地址 |
 | `MSU_REDIS_ADDR` | 否 | — | Redis 地址；缺省 = 不启用缓存（`/healthz` 的 `cache` 恒 `false`，读写直连 PG） |
 | `MSU_CACHE_TTL` | 否 | `5m` | 账号/模型缓存 TTL |
 | `MSU_QUOTA_TTL` | 否 | `60s` | 额度与上游模型清单缓存 TTL |

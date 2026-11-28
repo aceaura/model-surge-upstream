@@ -9,5 +9,5 @@ FROM alpine:3.21
 RUN adduser -D -u 10001 msu
 COPY --from=build /out/server /usr/local/bin/server
 USER msu
-EXPOSE 8080
+EXPOSE 12344
 ENTRYPOINT ["/usr/local/bin/server"]
