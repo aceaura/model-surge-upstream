@@ -2,13 +2,16 @@ services:
   postgres:
     container_name: model-surge-upstream-postgres
     image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/usr/local/bin/msu-postgres-entrypoint.sh"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: msu
       POSTGRES_PASSWORD: ${MSU_PG_PASSWORD:-msu}
       POSTGRES_DB: msu
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-entrypoint.sh:/usr/local/bin/msu-postgres-entrypoint.sh:ro
+      - pgsql-config:/etc/postgresql
+      - pgsql-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U msu -d msu"]
       interval: 5s
@@ -18,7 +21,12 @@ services:
   redis:
     container_name: model-surge-upstream-redis
     image: redis:7-alpine
+    entrypoint: ["/bin/sh", "/usr/local/bin/msu-redis-entrypoint.sh"]
     restart: unless-stopped
+    volumes:
+      - ./deploy/redis-entrypoint.sh:/usr/local/bin/msu-redis-entrypoint.sh:ro
+      - redis-config:/usr/local/etc/redis
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -51,4 +59,15 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgsql-config:
+    name: model-surge-upstream-pgsql-config
+    external: true
+  pgsql-data:
+    name: model-surge-upstream-pgsql-data
+    external: true
+  redis-config:
+    name: model-surge-upstream-redis-config
+    external: true
+  redis-data:
+    name: model-surge-upstream-redis-data
+    external: true
