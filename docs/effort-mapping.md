@@ -26,7 +26,7 @@ sequenceDiagram
     participant E as effort (读/矫正/清/写)
     participant R as ringlog
     participant U as 上游厂商
-    participant M as 下发面 /v1/models
+    participant M as 转发面模型列举 /v1/models
 
     Note over M,C: 声明通道:模型列表携带 efforts(下游档+上行值映射对),下游按它渲染菜单/校验配置
     M-->>C: efforts=[{none,none},{low,low},{high,max}]
@@ -163,7 +163,7 @@ sequenceDiagram
 
 ## 8. 声明契约:下游怎么配
 
-**拿声明**:网关下发面 `/v1/models` 各协议形态的每条模型携带 `efforts` 字段(`[{name,value}]`,name=下游档,value=上行值)。下游应当:
+**拿声明**:网关转发面的模型列举端点(`/v1/models` 或 `/v1beta/models`)按各协议原生形态返回模型,每条模型携带 `efforts` 字段(`[{name,value}]`,name=下游档,value=上行值)。下游应当:
 
 - 用它渲染档位菜单(name 展示、选择后按模型下游格式送档或直接送 `reasoning_level`);
 - 用它做本地校验——送表外值会被网关矫正(就低/取中),不保证原样上行;

@@ -150,7 +150,7 @@ func (c Credential) ValidateAgainstProvider(spec provider.Spec) error {
 
 func (c Credential) Encode() ([]byte, error) { return json.Marshal(c) }
 
-// Redact 转成脱敏视图，用于任何会离开进程且非下发面的路径。
+// Redact 转成脱敏视图，用于常规管理面读取；明文揭示通道不使用。
 func (c Credential) Redact() Redacted {
 	refresh := Mask(c.RefreshToken)
 	if c.Kind == provider.CredKiroRefresh {

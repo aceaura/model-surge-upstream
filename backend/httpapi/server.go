@@ -1,5 +1,5 @@
-// Package httpapi 暴露管理面与下发面两组接口。管理面改配置，下发面读目标，
-// 两者密钥独立。数据面的聊天流量由 proxyplane 包的独立监听承载，不走这里。
+// Package httpapi 暴露管理面接口。数据面的聊天流量由 proxyplane 包的
+// 独立监听承载，不走这里。
 package httpapi
 
 import (
@@ -14,7 +14,6 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/provider"
 	"github.com/aceaura/model-surge-upstream/backend/proxysettings"
 	"github.com/aceaura/model-surge-upstream/backend/quota"
-	"github.com/aceaura/model-surge-upstream/backend/resolve"
 	"github.com/aceaura/model-surge-upstream/backend/store"
 	"github.com/aceaura/model-surge-upstream/backend/upmodels"
 )
@@ -41,8 +40,6 @@ type Models interface {
 }
 
 type Resolver interface {
-	Resolve(ctx context.Context, modelID string) (resolve.ResolvedTarget, error)
-	List(ctx context.Context) ([]resolve.Listing, error)
 	// HeadersFor 供连通性检测构造与转发面一致的上游头(oauth 账号
 	// 含活体 token 与 codex 身份头)。
 	HeadersFor(ctx context.Context, spec provider.Spec, acc account.Account) (map[string]string, error)
@@ -130,7 +127,6 @@ type Deps struct {
 	OAuth          OAuthState
 	Activity       Activity
 	AdminKey       string
-	DeliveryKey    string
 }
 
 func NewServer(d Deps) http.Handler {
@@ -148,8 +144,7 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("DELETE /admin/accounts/{name}", h.deleteAccount)
 	// 凭据明文揭示:管理面密钥框的眼睛按钮专用,常规读取仍是掩码视图。
 	admin.HandleFunc("GET /admin/accounts/{name}/credential", h.revealCredential)
-	// 额度与上游模型清单同时挂在管理面：桌面客户端只持管理密钥，
-	// 不该为查这两项再配下发密钥。
+	// 额度与上游模型清单挂在管理面：桌面客户端只持管理密钥。
 	admin.HandleFunc("GET /admin/accounts/{name}/quota", h.quota)
 	admin.HandleFunc("GET /admin/accounts/{name}/upstream-models", h.upstreamModels)
 	admin.HandleFunc("GET /admin/models", h.listModels)
@@ -180,13 +175,6 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("GET /admin/usage/accounts", h.usageAccounts)
 	admin.HandleFunc("GET /admin/usage/logs", h.usageLogs)
 	mux.Handle("/admin/", requireKey(d.AdminKey, admin))
-
-	delivery := http.NewServeMux()
-	delivery.HandleFunc("GET /v1/models", h.deliveryModels)
-	delivery.HandleFunc("POST /v1/resolve", h.resolve)
-	delivery.HandleFunc("GET /v1/accounts/{name}/quota", h.quota)
-	delivery.HandleFunc("GET /v1/accounts/{name}/upstream-models", h.upstreamModels)
-	mux.Handle("/v1/", requireKey(d.DeliveryKey, delivery))
 
 	return mux
 }

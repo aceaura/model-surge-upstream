@@ -10,13 +10,12 @@ import (
 )
 
 type Config struct {
-	PGDSN       string
-	AdminKey    string
-	DeliveryKey string
-	RedisAddr   string
-	Listen      string
-	CacheTTL    time.Duration
-	QuotaTTL    time.Duration
+	PGDSN     string
+	AdminKey  string
+	RedisAddr string
+	Listen    string
+	CacheTTL  time.Duration
+	QuotaTTL  time.Duration
 }
 
 const (
@@ -41,13 +40,12 @@ func LoadFrom(getenv Getenv) (Config, error) {
 	}
 
 	cfg := Config{
-		PGDSN:       required("MSU_PG_DSN"),
-		AdminKey:    required("MSU_ADMIN_KEY"),
-		DeliveryKey: required("MSU_DELIVERY_KEY"),
-		RedisAddr:   strings.TrimSpace(getenv("MSU_REDIS_ADDR")),
-		Listen:      defaultListen,
-		CacheTTL:    defaultCacheTTL,
-		QuotaTTL:    defaultQuotaTTL,
+		PGDSN:     required("MSU_PG_DSN"),
+		AdminKey:  required("MSU_ADMIN_KEY"),
+		RedisAddr: strings.TrimSpace(getenv("MSU_REDIS_ADDR")),
+		Listen:    defaultListen,
+		CacheTTL:  defaultCacheTTL,
+		QuotaTTL:  defaultQuotaTTL,
 	}
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required config: %s", strings.Join(missing, ", "))

@@ -109,7 +109,6 @@ func run() error {
 		OAuth:          tokens,
 		Activity:       act,
 		AdminKey:       cfg.AdminKey,
-		DeliveryKey:    cfg.DeliveryKey,
 	}))
 
 	srv := &http.Server{
@@ -165,7 +164,7 @@ type health struct {
 func (h health) PingDB(ctx context.Context) error    { return h.db.Ping(ctx) }
 func (h health) CacheReady(ctx context.Context) bool { return h.cache.Ready(ctx) }
 
-// loggedResolver 给模型解析加进程日志：管理面下发、转发面转发、对话补全
+// loggedResolver 给模型解析加进程日志：转发面转发、对话补全
 // 三处都经解析落地，日志页因此能看到「哪个模型落到哪个账号」。
 type loggedResolver struct{ inner *resolve.Resolver }
 
@@ -271,7 +270,7 @@ func (l loggedApply) Apply(s proxysettings.Settings) error {
 	return err
 }
 
-// withRequestLog 把管理面/下发面请求记进进程日志（方法、路径、状态、耗时）。
+// withRequestLog 把管理面请求记进进程日志（方法、路径、状态、耗时）。
 // 高频轮询端点（健康检查、日志页自身拉取）排除：否则日志页每次拉取
 // 都会产生一条「拉取日志」的日志，自我刷屏。
 func withRequestLog(next http.Handler) http.Handler {

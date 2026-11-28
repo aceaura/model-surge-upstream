@@ -268,7 +268,7 @@ func TestRedactedSerializationDropsSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(plain), "sk-abcdefghijkl") {
-		t.Error("delivery path must carry the real key")
+		t.Error("plain credential JSON must carry the real key")
 	}
 
 	redacted, err := json.Marshal(c.Redact())

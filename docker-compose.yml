@@ -38,7 +38,6 @@ services:
       MSU_REDIS_ADDR: redis:6379
       # 密钥必须从环境传入，无默认值：缺失时服务启动即失败。
       MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
-      MSU_DELIVERY_KEY: ${MSU_DELIVERY_KEY:?MSU_DELIVERY_KEY is required}
       MSU_LISTEN: ":8080"
     ports:
       - "8080:8080"

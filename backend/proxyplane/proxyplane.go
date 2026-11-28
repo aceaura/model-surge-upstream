@@ -22,7 +22,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/resolve"
 )
 
-// Resolver 是转发面需要的模型解析能力，与 httpapi 下发面同源。
+// Resolver 是转发面需要的模型解析能力，与管理面和对话面同源。
 type Resolver interface {
 	Resolve(ctx context.Context, modelID string) (resolve.ResolvedTarget, error)
 	List(ctx context.Context) ([]resolve.Listing, error)

@@ -214,7 +214,7 @@ func TestResolve(t *testing.T) {
 		t.Errorf("target = %+v", got)
 	}
 	if got.Headers[headerAnthropicAPIKey] != secret {
-		t.Error("delivery response must carry the real key")
+		t.Error("resolved target must carry the real key")
 	}
 	if got.Headers[headerAnthropicVersion] == "" {
 		t.Error("anthropic_key scheme should set the version header")
@@ -405,7 +405,7 @@ func TestStringRedactsWhileJSONDoesNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw), secret) {
-		t.Error("MarshalJSON must carry the real key for the delivery plane")
+		t.Error("MarshalJSON must carry the real key for internal forwarding")
 	}
 }
 

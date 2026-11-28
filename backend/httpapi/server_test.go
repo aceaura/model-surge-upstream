@@ -24,9 +24,8 @@ import (
 )
 
 const (
-	adminKey    = "admin-secret"
-	deliveryKey = "delivery-secret"
-	secret      = "sk-abcdefghijklmnop"
+	adminKey = "admin-secret"
+	secret   = "sk-abcdefghijklmnop"
 )
 
 // ---- 内存桩 ----
@@ -348,7 +347,6 @@ func newFixture(t *testing.T) *fixture {
 			OAuth:          oa,
 			Activity:       act,
 			AdminKey:       adminKey,
-			DeliveryKey:    deliveryKey,
 		}),
 		accounts: accounts, models: models, quota: q, upstream: up, health: h, oauth: oa,
 		activity: act,
@@ -530,26 +528,23 @@ func TestBailianCRUDWithBuiltinVerifierIntegration(t *testing.T) {
 	}
 }
 
-func TestKeysAreNotInterchangeable(t *testing.T) {
+func TestLegacyV1RoutesRemoved(t *testing.T) {
 	f := newFixture(t)
-
-	if rec := f.do(t, "GET", "/v1/models", adminKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("admin key on delivery plane = %d, want 401", rec.Code)
-	}
-	if rec := f.do(t, "GET", "/admin/providers", deliveryKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("delivery key on admin plane = %d, want 401", rec.Code)
-	}
-	if rec := f.do(t, "GET", "/v1/models", deliveryKey, ""); rec.Code != http.StatusOK {
-		t.Errorf("delivery key on delivery plane = %d, want 200", rec.Code)
-	}
-	if rec := f.do(t, "GET", "/admin/providers", adminKey, ""); rec.Code != http.StatusOK {
-		t.Errorf("admin key on admin plane = %d, want 200", rec.Code)
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/v1/models"},
+		{"POST", "/v1/resolve"},
+		{"GET", "/v1/accounts/kimi-1/quota"},
+		{"GET", "/v1/accounts/kimi-1/upstream-models"},
+	} {
+		if rec := f.do(t, tc.method, tc.path, "", ""); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", tc.method, tc.path, rec.Code)
+		}
 	}
 }
 
 func TestMissingKeyRejected(t *testing.T) {
 	f := newFixture(t)
-	for _, path := range []string{"/admin/providers", "/admin/accounts", "/v1/models"} {
+	for _, path := range []string{"/admin/providers", "/admin/accounts"} {
 		rec := f.do(t, "GET", path, "", "")
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s without key = %d, want 401", path, rec.Code)
@@ -642,7 +637,6 @@ func TestUpdateAccountUpdateModelsOption(t *testing.T) {
 }
 
 // 凭据揭示接口:管理面眼睛按钮拉完整明文;列表/详情仍只给掩码视图。
-// 揭示通道只吃管理密钥,下发密钥一律 401。
 func TestRevealCredentialReturnsPlaintext(t *testing.T) {
 	f := newFixture(t)
 	rec := f.do(t, "GET", "/admin/accounts/kimi-1/credential", adminKey, "")
@@ -663,9 +657,6 @@ func TestRevealCredentialReturnsPlaintext(t *testing.T) {
 	}
 	if rec := f.do(t, "GET", "/admin/accounts/ghost/credential", adminKey, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("ghost status = %d, want 404", rec.Code)
-	}
-	if rec := f.do(t, "GET", "/admin/accounts/kimi-1/credential", deliveryKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("delivery key status = %d, want 401", rec.Code)
 	}
 }
 
@@ -1046,125 +1037,11 @@ func TestModelEffortsEffectiveDecoration(t *testing.T) {
 	}
 }
 
-// ---- 下发面 ----
-
-func TestResolve(t *testing.T) {
-	f := newFixture(t)
-	rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
-	}
-	var target resolve.ResolvedTarget
-	if err := json.Unmarshal(rec.Body.Bytes(), &target); err != nil {
-		t.Fatal(err)
-	}
-	if target.NativeModel != "kimi-k2-turbo" {
-		t.Errorf("native_model = %q", target.NativeModel)
-	}
-	if target.Headers["x-api-key"] != secret {
-		t.Error("delivery response must carry the credential")
-	}
-}
-
-func TestResolveRequiresModelID(t *testing.T) {
-	f := newFixture(t)
-	rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{}`)
-	if got := codeOf(t, rec); got != apperr.InvalidRequest {
-		t.Errorf("code = %q, want invalid_request", got)
-	}
-}
-
-func TestResolveNotFound(t *testing.T) {
-	f := newFixture(t)
-	rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"ghost/x"}`)
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", rec.Code)
-	}
-	if got := codeOf(t, rec); got != apperr.NotFound {
-		t.Errorf("code = %q", got)
-	}
-}
-
-func TestResolveDisabledBranchesDiffer(t *testing.T) {
-	t.Run("model disabled", func(t *testing.T) {
-		f := newFixture(t)
-		m := f.models.data["kimi-1/k2"]
-		m.Enabled = false
-		f.models.data["kimi-1/k2"] = m
-		rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2"}`)
-		if rec.Code != http.StatusConflict {
-			t.Errorf("status = %d, want 409", rec.Code)
-		}
-		if got := codeOf(t, rec); got != apperr.ModelDisabled {
-			t.Errorf("code = %q, want model_disabled", got)
-		}
-	})
-	t.Run("account disabled", func(t *testing.T) {
-		f := newFixture(t)
-		acc := f.accounts.data["kimi-1"]
-		acc.Enabled = false
-		f.accounts.data["kimi-1"] = acc
-		rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2"}`)
-		if got := codeOf(t, rec); got != apperr.AccountDisabled {
-			t.Errorf("code = %q, want account_disabled", got)
-		}
-	})
-}
-
-func TestResolveBadParams(t *testing.T) {
-	f := newFixture(t)
-	rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2","params":[1,2]}`)
-	if got := codeOf(t, rec); got != apperr.InvalidJSON {
-		t.Errorf("code = %q, want invalid_json", got)
-	}
-}
-
-func TestDeliveryModelsCarryNoCredential(t *testing.T) {
-	f := newFixture(t)
-	rec := f.do(t, "GET", "/v1/models", deliveryKey, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
-	}
-	if strings.Contains(rec.Body.String(), secret) {
-		t.Errorf("listing leaked a credential: %s", rec.Body)
-	}
-}
-
-// TestDeliveryModelsCarryEfforts 锁定下发面 /v1/models 带有效推理档:
-// 下游客户端按它渲染/校验档位(与管理面 efforts_effective、Resolve 同口径)。
-func TestDeliveryModelsCarryEfforts(t *testing.T) {
-	f := newFixture(t)
-	f.upstream.efforts = map[string][]string{"kimi-1/kimi-k2-turbo": {"high", "ultra"}}
-	rec := f.do(t, "GET", "/v1/models", deliveryKey, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
-	}
-	var body struct {
-		Models []struct {
-			ID      string         `json:"id"`
-			Efforts []effort.Entry `json:"efforts"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("bad delivery list: %v", err)
-	}
-	if len(body.Models) != 1 {
-		t.Fatalf("delivery list = %d models, want 1", len(body.Models))
-	}
-	want := []effort.Entry{{Name: "high", Value: "high"}, {Name: "ultra", Value: "ultra"}}
-	if !slices.Equal(body.Models[0].Efforts, want) {
-		t.Errorf("delivery efforts = %v, want %v(声明源,恒等映射对,原值声明序)", body.Models[0].Efforts, want)
-	}
-}
-
 func TestQuotaOnAdminPlane(t *testing.T) {
 	f := newFixture(t)
 	rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota", adminKey, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin quota = %d: %s", rec.Code, rec.Body)
-	}
-	if rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota", deliveryKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("delivery key on admin quota = %d, want 401", rec.Code)
 	}
 }
 
@@ -1291,7 +1168,7 @@ func TestQuotaPlainQueryUnaffectedByIdle(t *testing.T) {
 
 func TestQuotaNotQueryable(t *testing.T) {
 	f := newFixture(t)
-	rec := f.do(t, "GET", "/v1/accounts/kimi-1/quota", deliveryKey, "")
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota", adminKey, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("not-queryable must not be an error, got %d: %s", rec.Code, rec.Body)
 	}
@@ -1319,7 +1196,7 @@ func TestQuotaCarriesEveryMeter(t *testing.T) {
 			{Kind: provider.MeterRateLimit, Unit: provider.UnitTokens, Label: "tokens"},
 		},
 	}
-	rec := f.do(t, "GET", "/v1/accounts/kimi-1/quota", deliveryKey, "")
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota", adminKey, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
 	}
@@ -1344,7 +1221,7 @@ func TestQuotaCarriesEveryMeter(t *testing.T) {
 func TestQuotaUpstreamFailure(t *testing.T) {
 	f := newFixture(t)
 	f.quota.err = apperr.New(apperr.QuotaUnavailable, "upstream quota query returned 401")
-	rec := f.do(t, "GET", "/v1/accounts/kimi-1/quota", deliveryKey, "")
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/quota", adminKey, "")
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", rec.Code)
 	}
@@ -1353,61 +1230,30 @@ func TestQuotaUpstreamFailure(t *testing.T) {
 	}
 }
 
-func TestUpstreamModelsOnBothPlanes(t *testing.T) {
+func TestUpstreamModelsOnAdminPlane(t *testing.T) {
 	f := newFixture(t)
-	for _, tc := range []struct{ path, key string }{
-		{"/admin/accounts/kimi-1/upstream-models", adminKey},
-		{"/v1/accounts/kimi-1/upstream-models", deliveryKey},
-	} {
-		rec := f.do(t, "GET", tc.path, tc.key, "")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s = %d: %s", tc.path, rec.Code, rec.Body)
-		}
-		var report upmodels.Report
-		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
-			t.Fatal(err)
-		}
-		if len(report.Models) != 1 || report.Models[0].ID != "kimi-k2-turbo" {
-			t.Errorf("%s models = %v", tc.path, report.Models)
-		}
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/upstream-models", adminKey, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
 	}
-}
-
-func TestUpstreamModelsRejectsWrongKey(t *testing.T) {
-	f := newFixture(t)
-	if rec := f.do(t, "GET", "/admin/accounts/kimi-1/upstream-models", deliveryKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("delivery key on admin plane = %d, want 401", rec.Code)
+	var report upmodels.Report
+	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
 	}
-	if rec := f.do(t, "GET", "/v1/accounts/kimi-1/upstream-models", adminKey, ""); rec.Code != http.StatusUnauthorized {
-		t.Errorf("admin key on delivery plane = %d, want 401", rec.Code)
+	if len(report.Models) != 1 || report.Models[0].ID != "kimi-k2-turbo" {
+		t.Errorf("models = %v", report.Models)
 	}
 }
 
 func TestUpstreamModelsFailure(t *testing.T) {
 	f := newFixture(t)
 	f.upstream.err = apperr.New(apperr.UpstreamUnavailable, "upstream model listing returned 401")
-	rec := f.do(t, "GET", "/v1/accounts/kimi-1/upstream-models", deliveryKey, "")
+	rec := f.do(t, "GET", "/admin/accounts/kimi-1/upstream-models", adminKey, "")
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", rec.Code)
 	}
 	if got := codeOf(t, rec); got != apperr.UpstreamUnavailable {
 		t.Errorf("code = %q", got)
-	}
-}
-
-func TestUpstreamModelsFailureDoesNotAffectResolve(t *testing.T) {
-	f := newFixture(t)
-	f.upstream.err = apperr.New(apperr.UpstreamUnavailable, "down")
-	if rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2"}`); rec.Code != http.StatusOK {
-		t.Errorf("resolve = %d, upstream listing failure must not affect it", rec.Code)
-	}
-}
-
-func TestQuotaFailureDoesNotAffectResolve(t *testing.T) {
-	f := newFixture(t)
-	f.quota.err = apperr.New(apperr.QuotaUnavailable, "down")
-	if rec := f.do(t, "POST", "/v1/resolve", deliveryKey, `{"model_id":"kimi-1/k2"}`); rec.Code != http.StatusOK {
-		t.Errorf("resolve = %d, quota failure must not affect it", rec.Code)
 	}
 }
 

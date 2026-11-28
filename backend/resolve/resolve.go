@@ -20,12 +20,12 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/provider"
 )
 
-// ResolvedTarget 是下发给调用方的目标描述。Headers 含认证头，
-// 因此 String() 脱敏而 MarshalJSON 输出原值——响应带凭据、日志不带凭据
+// ResolvedTarget 是进程内转发与对话服务共用的目标描述。Headers 含认证头，
+// 因此 String() 脱敏而 MarshalJSON 输出原值——内部序列化带凭据、日志不带凭据
 // 由类型本身保证，不依赖调用点自觉。
 //
-// Defaults 与 Overrides 原样下发而不在此合并：缺失才填与强制压盖语义不同，
-// 调用方要把它们作用到自己构造的上游请求体上。
+// Defaults 与 Overrides 不在此合并：缺失才填与强制压盖语义不同，
+// 由转发或对话服务在构造上游请求体时分别施加。
 type ResolvedTarget struct {
 	ModelID     string            `json:"model_id"`
 	Account     string            `json:"account"`
@@ -276,7 +276,7 @@ func AuthHeaders(spec provider.Spec, acc account.Account) map[string]string {
 	return out
 }
 
-// Listing 是下发面模型列举形态：不含凭据。
+// Listing 是 Resolver 的模型清单形态：不含凭据。
 type Listing struct {
 	ID          string `json:"id"`
 	Account     string `json:"account"`

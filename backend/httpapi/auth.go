@@ -8,8 +8,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/apperr"
 )
 
-// requireKey 校验 Bearer 密钥。管理面与下发面各持一个中间件实例，
-// 两者密钥独立，互不通用。
+// requireKey 校验管理面 Bearer 密钥。
 func requireKey(key string, next http.Handler) http.Handler {
 	expected := []byte(key)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

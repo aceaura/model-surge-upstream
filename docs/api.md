@@ -1,10 +1,10 @@
 # ModelSurge Upstream API 参考
 
-上游「配置中心 + 凭据下发」服务的 HTTP 接口规范。
+上游「配置中心 + 原生协议转发」服务的 HTTP 接口规范。
 
-- **文档版本**：1.4（2026-09-30）
-- **对应实现**：`backend/httpapi` + `backend/proxyplane`；相对 1.3 新增代理转发面（独立端口透明转发，§7）与其配置接口（5.14、5.15）
-- **服务定位**：管理上游账号、模型与参数配置；对调用方下发请求目标（地址、认证头、参数策略）；经代理转发面把命名模型按各协议原生形态暴露给数据面客户端（透明转发，不做协议转化，§7）。不承载调度运行时状态。
+- **文档版本**：1.5（2026-11-28）
+- **对应实现**：`backend/httpapi` + `backend/proxyplane`；包含管理面、健康检查与独立端口的代理转发面；1.5 移除 `/v1` 目标下发接口及其专用密钥
+- **服务定位**：管理上游账号、模型与参数配置；经代理转发面把命名模型按各协议原生形态暴露给数据面客户端（透明转发，不做协议转化，§6）。不承载调度运行时状态，也不对外提供真实上游凭据的目标解析接口。
 
 每个端点按固定模板描述：**使用场景 → 请求（路径参数 / 查询参数 / 请求体结构 + 字段表）→ 响应（字段表）→ 错误 → 示例**。带请求体的端点先给出字段表（类型与约束）再给出请求体结构（完整 JSON 形态）；无请求体的端点显式标注。字段表的类型与枚举取值以 §2.5、§2.8 的约定为准；跨端点复用的响应结构在 §3 定义为数据模型，端点章节直接引用。
 
@@ -12,16 +12,15 @@
 
 ## 1. 概述
 
-服务暴露三组接口与一个健康检查：
+服务包含管理面、代理转发面和健康检查：
 
 | 分组 | 前缀 | 密钥 | 用途 |
 |---|---|---|---|
 | 健康检查 | `/healthz` | 无 | 依赖就绪状态 |
-| 管理面 | `/admin/*` | `MSU_ADMIN_KEY` | 配置的增删改查（桌面客户端使用） |
-| 下发面 | `/v1/*` | `MSU_DELIVERY_KEY` | 只读的目标解析（调用方使用） |
-| 代理转发面 | 独立端口（默认 `:12344`，管理面可改） | `proxy_settings.api_key`（管理面配置，§7） | 数据面透明转发（第三方客户端使用） |
+| 管理面 | `/admin/*` | `MSU_ADMIN_KEY` | 配置管理与内置对话（桌面客户端使用） |
+| 代理转发面 | 独立端口（默认 `:12344`，管理面可改） | `proxy_settings.api_key`（管理面配置，§6） | 数据面透明转发（第三方客户端使用） |
 
-管理面与下发面密钥相互独立：管理密钥访问下发面返回 `401`，反之亦然（密钥校验先于路由匹配）。代理转发面单独监听、单独密钥，未配置密钥时不监听。
+管理面使用 Bearer 管理密钥。代理转发面单独监听、单独密钥，未配置密钥时不监听；两套密钥互不通用。
 
 核心概念为三层：
 
@@ -43,7 +42,7 @@ http://<host>:<port>
 
 ### 2.2 认证
 
-除 `GET /healthz` 外，所有接口要求请求头：
+除 `GET /healthz` 外，管理面接口要求请求头：
 
 ```
 Authorization: Bearer <密钥>
@@ -114,7 +113,7 @@ Authorization: Bearer <密钥>
 
 | code | HTTP | 触发场景 |
 |---|---|---|
-| `unauthorized` | 401 | 密钥缺失或错误（含跨面使用密钥） |
+| `unauthorized` | 401 | 管理密钥缺失或错误 |
 | `not_found` | 404 | 账号/模型不存在；模型引用的账号不存在 |
 | `already_exists` | 409 | 账号或模型重名 |
 | `account_disabled` | 409 | resolve 时账号被禁用 |
@@ -272,9 +271,9 @@ Authorization: Bearer <密钥>
 | `created_at` | time | 恒有 | |
 | `updated_at` | time | 恒有 | |
 
-### 3.4 Listing（下发面模型清单元素）
+### 3.4 Listing（Resolver 内部模型清单元素）
 
-不含任何凭据：
+该结构只在进程内使用，不通过独立 HTTP 接口暴露；代理转发面会把它转换为各协议原生模型清单（见 6.3）。不含任何凭据：
 
 | 字段 | 类型 | 出现条件 | 取值与含义 |
 |---|---|---|---|
@@ -285,31 +284,31 @@ Authorization: Bearer <密钥>
 | `native_model` | string | 恒有 | 上游真实模型名 |
 | `enabled` | bool | 恒有 | `model.enabled && account.enabled`——账号停用会使其下全部模型不可用 |
 
-### 3.5 ResolvedTarget（解析结果）
+### 3.5 ResolvedTarget（内部解析目标）
 
-`POST /v1/resolve` 的响应体：
+代理由 Resolver 在进程内生成该结构，内置对话复用同一目标；不提供通过 HTTP 获取该结构的接口。
 
 | 字段 | 类型 | 出现条件 | 取值与含义 |
 |---|---|---|---|
-| `model_id` | string | 恒有 | 回显请求的模型标识 |
+| `model_id` | string | 恒有 | 本地模型标识 |
 | `account` | string | 恒有 | 归属账号名 |
 | `provider_id` | string | 恒有 | 提供商 id |
-| `protocol` | 枚举 | 恒有 | 见 2.8；决定调用方构造哪种协议的请求体 |
+| `protocol` | 枚举 | 恒有 | 见 2.8；决定构造哪种协议的请求体 |
 | `base_url` | string | 恒有 | 生效根地址 = 账号 `base_url` 非空则用之，否则 provider 默认；无尾部 `/` |
 | `native_model` | string | 恒有 | 写入上游请求体的模型名 |
 | `headers` | map[string]string | 恒有 | **含真实凭据**的认证头 + 账号自定义头，构成规则见下 |
-| `defaults` | object | 恒有 | 原样下发，不与服务端任何参数预合并 |
-| `overrides` | object | 恒有 | 同上 |
-| `strip` | array&lt;string&gt; | 非空时 | 清除配置（3.3）：调用方构造请求体定稿后应按这些点路径整键删除字段；空数组时字段缺省 |
+| `defaults` | object | 恒有 | 转发或对话服务构造请求体时用于缺省填充 |
+| `overrides` | object | 恒有 | 转发或对话服务构造请求体时用于强制覆盖 |
+| `strip` | array&lt;string&gt; | 非空时 | 清除配置（3.3）：请求体定稿后按这些点路径整键删除字段；空数组时字段缺省 |
 
 `headers` 的构成规则：
 
 1. 按 provider 的 `auth` 生成认证头（取值见 2.8 `auth` 表）；
 2. 账号 `headers` **最后叠加**，同名键覆盖上述任何头（用于自建网关改写认证、追加 `anthropic-version` 等场景）。
 
-**安全边界**：`headers` 含真实凭据，这是下发面存在的意义；服务端日志对该结构脱敏（`Authorization`、`x-api-key` 两个键名遮蔽），但响应体本身带原值，调用方须按密钥同级保管。
+**安全边界**：`headers` 含真实凭据，仅在进程内用于上游请求；管理面不返回 ResolvedTarget。服务端日志对该结构脱敏（`Authorization`、`x-api-key` 两个键名遮蔽）。
 
-**参数合并职责在调用方**：调用方应以 `defaults ← 自身请求参数 ← overrides` 的顺序叠加（对象递归合并，数组与标量整体替换）。服务端不预合并，因为 defaults 与 overrides 语义不同，合并后无法区分。
+**参数合并**：转发与内置对话以 `defaults ← 请求参数 ← overrides` 为基础顺序叠加（对象递归合并，数组与标量整体替换）；推理档映射与厂商专属整形的精确顺序见 6.2。
 
 ### 3.6 QuotaReport（额度报告）
 
@@ -879,7 +878,7 @@ POST /admin/models
 | `defaults` | object | 否 | 须为 JSON 对象（数组/标量返回 `400 invalid_json`）；缺省或 `null` 落库为 `{}` | 缺省填充参数 |
 | `overrides` | object | 否 | 同 `defaults` | 强制覆盖参数 |
 | `strip` | array&lt;string&gt; | 否 | 点路径字符串数组，每条路径点分隔且每段非空（非法返回 `400 invalid_request`）；缺省落库为 `[]` | 清除配置：上行请求体定稿后按路径整键删除字段，最后施加、优先级最高 |
-| `effort_format` | string | 否 | 缺省或空串 = 协议内置映射；非空须为 3.3 列出的格式枚举之一，非法返回 `400` | effort 写入格式，见 3.3 与 7.2 第 2 条 |
+| `effort_format` | string | 否 | 缺省或空串 = 协议内置映射；非空须为 3.3 列出的格式枚举之一，非法返回 `400` | effort 写入格式，见 3.3 与 6.2 第 2 条 |
 | `enabled` | bool | 否 | 缺省 `true` | 模型开关 |
 
 **请求体结构**：
@@ -896,7 +895,7 @@ POST /admin/models
 }
 ```
 
-> `defaults` 与 `overrides` 原样存储、原样下发（3.5），**本服务不做参数合并**；调用方按 `defaults ← 自身请求参数 ← overrides` 叠加（对象递归合并、数组与标量整体替换）。互斥参数组（如 anthropic 的 thinking 相关字段）应在 overrides 中整组写全，避免深合并拼出上游拒收的组合。
+> `defaults` 与 `overrides` 原样存储，管理面保存时不预合并；转发面与内置对话在构造上游请求时按 `defaults ← 请求参数 ← overrides` 叠加（对象递归合并、数组与标量整体替换，完整顺序见 6.2）。互斥参数组（如 anthropic 的 thinking 相关字段）应在 overrides 中整组写全，避免深合并拼出上游拒收的组合。
 
 **响应** `201`：
 
@@ -1184,170 +1183,17 @@ curl -X POST http://localhost:8080/admin/models/reorder \
 
 ---
 
-## 6. 下发面 API
-
-以下接口均要求 `Authorization: Bearer <MSU_DELIVERY_KEY>`（见 2.2），全部**只读**。`401` / `500` 通用错误不再逐条重复。
-
-### 6.1 列举可用模型
-
-**使用场景**：调用方（数据面服务）启动或定期同步时发现可下发的模型清单——拿到 id、协议与原生模型名，据此构建自己的路由表。只含启用中的模型信息，**不含任何凭据**。
-
-```
-GET /v1/models
-```
-
-**请求**：无路径参数、无查询参数、无请求体。
-
-**响应** `200`：
-
-| 字段 | 类型 | 取值与含义 |
-|---|---|---|
-| `models` | array of Listing | 元素结构见 3.4；按 `id` 升序；**含禁用模型**（`enabled: false`），是否跳过由调用方决定 |
-
-**错误**：无领域错误。
-
-**示例**：
-
-```bash
-curl http://localhost:8080/v1/models \
-  -H "Authorization: Bearer $MSU_DELIVERY_KEY"
-```
-
-```json
-{
-  "models": [
-    {
-      "id": "ds-1/v4",
-      "account": "ds-1",
-      "provider_id": "deepseek.global.api.standard",
-      "protocol": "chat_completions",
-      "native_model": "deepseek-v4.1-flash",
-      "enabled": true
-    }
-  ]
-}
-```
-
-### 6.2 解析目标
-
-**使用场景**：调用方每次向上游发起请求前，把模型 id 解析为完整的请求目标——上游地址、**含真实凭据**的认证头、native 模型名与参数策略。这是数据面转发的核心依赖。
-
-```
-POST /v1/resolve
-```
-
-**请求体字段**：
-
-| 字段 | 类型 | 必填 | 约束 / 允许值 | 含义 |
-|---|---|---|---|---|
-| `model_id` | string | 是 | 非空；未知模型返回 `404 not_found` | 待解析的模型标识，须与 6.1 中的 `id` 一致 |
-
-**请求体结构**：
-
-```json
-{
-  "model_id": "ds-1/v4"
-}
-```
-
-**响应** `200`：ResolvedTarget，结构见 3.5。
-
-**错误**（按判定顺序，命中即返回）：
-
-| 顺序 | 条件 | HTTP | code |
-|---|---|---|---|
-| 1 | 模型不存在 | 404 | `not_found` |
-| 2 | 模型被禁用 | 409 | `model_disabled` |
-| 3 | 账号不存在 | 404 | `not_found` |
-| 4 | 账号被禁用 | 409 | `account_disabled` |
-| 5 | 账号引用的 provider 不在规格表 | 400 | `invalid_provider` |
-
-**示例**：
-
-```bash
-curl -X POST http://localhost:8080/v1/resolve \
-  -H "Authorization: Bearer $MSU_DELIVERY_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model_id": "ds-1/v4"}'
-```
-
-```json
-{
-  "model_id": "ds-1/v4",
-  "account": "ds-1",
-  "provider_id": "deepseek.global.api.standard",
-  "protocol": "chat_completions",
-  "base_url": "https://api.deepseek.com",
-  "native_model": "deepseek-v4.1-flash",
-  "headers": {
-    "Authorization": "Bearer sk-…"
-  },
-  "defaults": {"temperature": 0.6, "top_p": 0.9},
-  "overrides": {"max_tokens": 8192}
-}
-```
-
-调用方拿到 ResolvedTarget 后，自行以 `base_url + headers + native_model` 构造对上游的请求，并按 `defaults ← 自身请求参数 ← overrides` 叠加请求参数。
-
-### 6.3 查询账号额度
-
-**使用场景**：数据面运行时读取账号余额 / 速率窗口，用于调度决策（如额度耗尽时切换账号）。
-
-```
-GET /v1/accounts/{name}/quota
-```
-
-**路径参数**：
-
-| 参数 | 类型 | 约束 | 含义 |
-|---|---|---|---|
-| `name` | string | 单段路由 | 账号名 |
-
-**请求体**：无。
-
-请求、响应、错误、缓存行为与 5.7 **完全一致**（同一实现）。下发面提供此接口供数据面运行时使用。
-
-**示例**：
-
-```bash
-curl http://localhost:8080/v1/accounts/ds-1/quota \
-  -H "Authorization: Bearer $MSU_DELIVERY_KEY"
-```
-
-### 6.4 查询上游可用模型
-
-**使用场景**：调用方在运行时核对某账号在上游的真实可用模型（如上游下线了模型时提前感知，避免反复撞 404）。
-
-```
-GET /v1/accounts/{name}/upstream-models
-```
-
-**路径参数**：同 6.3 的 `name`。
-
-**请求体**：无。
-
-请求、响应、错误、缓存行为与 5.8 **完全一致**（同一实现）。
-
-**示例**：
-
-```bash
-curl http://localhost:8080/v1/accounts/ds-1/upstream-models \
-  -H "Authorization: Bearer $MSU_DELIVERY_KEY"
-```
-
----
-
-## 7. 代理转发面
+## 6. 代理转发面
 
 代理转发面把「我命名的模型」按各协议原生形态直接暴露给数据面客户端（Cursor、VS Code、Claude Code 等）：客户端只需配置一个地址与一把密钥。**不做协议之间的转化**——客户端说的协议必须等于模型的出站协议，不匹配返回 `400` 而不翻译。
 
-### 7.1 监听与密钥
+### 6.1 监听与密钥
 
-- **独立端口**：默认 `:12344`，管理面可改（5.15），与管理/下发面互不重合；应用配置即重绑监听，应用失败旧配置不动。
+- **独立端口**：默认 `:12344`，管理面可改（5.15），与管理面互不重合；应用配置即重绑监听，应用失败旧配置不动。
 - **监听范围**：`lan_open=false` 只绑 `127.0.0.1`；`true` 绑全部接口。容器部署时注意：容器内回环不等于宿主机回环，从容器外访问须开 `lan_open` 并映射端口（compose 默认映射 `12344`，改非默认端口需同步调整）。
 - **密钥**：`proxy_settings.api_key`（管理面配置，3.8），空串 = 转发面关闭。客户端在其协议的原生位置放密钥即可，四处等效：`Authorization: Bearer <key>`（OpenAI）、`x-api-key`（Anthropic）、`x-goog-api-key` 或 `?key=`（Gemini）。
 
-### 7.2 协议入口
+### 6.2 协议入口
 
 协议由路径形状区分，不嗅探请求体。三族端点天然不撞车，因此**三协议共用一个 base URL**：客户端把转发面地址（`http://{host}:{port}`）直接当 base URL 配置，按各自协议的原生路径访问。
 
@@ -1357,7 +1203,7 @@ curl http://localhost:8080/v1/accounts/ds-1/upstream-models \
 | `POST /v1/chat/completions` | `chat_completions` | 转发 |
 | `POST /v1/responses` | `responses` | 转发 |
 | `POST /v1beta/models/{别名}:{action}` | `gemini` | 转发 |
-| `GET /v1/models` | `anthropic` / `chat_completions` / `responses` | 模型列举（见 7.3 的分族规则） |
+| `GET /v1/models` | `anthropic` / `chat_completions` / `responses` | 模型列举（见 6.3 的分族规则） |
 | `GET /v1beta/models` | `gemini` | 模型列举 |
 
 请求路径原样拼到解析出的账号 `base_url` 之后（`/v1/messages` → `{base_url}/v1/messages`）。上表之外的路径 `404`。
@@ -1365,29 +1211,29 @@ curl http://localhost:8080/v1/accounts/ds-1/upstream-models \
 **转发时只改六处，其余字节原样流过**（含 SSE 流式逐事件直传、上游非 2xx 原样回传）：
 
 1. 请求体 `model` 字段由别名改写为 `native_model`（gemini 改的是 URL 路径段；别名含 `/` 无法进 gemini 路径，请走另外两族）；
-2. 请求体顶层 `reasoning_level`（数字档，字符串 `"2"` 或整数 `2` 均可）由通用映射逻辑消费（该网关字段恒不发上游，未命中同样删除）并给思考参数赋值。映射规则固定三段：先取档号，再按档号在模型声明的 `efforts` 元数据里查上行值（未提供、形态不对或未命中声明则不落字段，上游吃自家默认），命中后按模型的写入格式（`effort_format`，见 3.3）把值格式化进请求体——空串=协议内置（`responses` 写 `reasoning.effort`、`chat_completions` 写顶层 `reasoning_effort`，两协议值域均含 `none`=关闭思考；`anthropic` 写 `output_config.effort`，`none` 改写 `thinking: {"type":"disabled"}`；`gemini` 写 `generationConfig.thinkingConfig.thinkingLevel` 枚举大写，`none` 不动体），显式格式压过协议外形，按目标协议命名，承接「协议外壳+自家字段」的厂商差异（如 kimi K3 顶层 `reasoning_effort`、思考不可关，配 `chat_completions` 且不声明 0 档）。映射在 `defaults` 合并后、`overrides` 合并前施加：映射恒压 defaults 与客户端参数，JSON 覆盖参数恒可压盖映射结果。模型声明的档位清单见 7.3 模型列举的 `efforts` 键（`name`=档号、`value`=上行值）；
-3. 参数按 `defaults ← 客户端请求参数 ← overrides` 递归合并（对象深合并，数组与标量整体替换）——3.5 约定给调用方的合并职责在转发面由服务端执行；
+2. 请求体顶层 `reasoning_level`（数字档，字符串 `"2"` 或整数 `2` 均可）由通用映射逻辑消费（该网关字段恒不发上游，未命中同样删除）并给思考参数赋值。映射规则固定三段：先取档号，再按档号在模型声明的 `efforts` 元数据里查上行值（未提供、形态不对或未命中声明则不落字段，上游吃自家默认），命中后按模型的写入格式（`effort_format`，见 3.3）把值格式化进请求体——空串=协议内置（`responses` 写 `reasoning.effort`、`chat_completions` 写顶层 `reasoning_effort`，两协议值域均含 `none`=关闭思考；`anthropic` 写 `output_config.effort`，`none` 改写 `thinking: {"type":"disabled"}`；`gemini` 写 `generationConfig.thinkingConfig.thinkingLevel` 枚举大写，`none` 不动体），显式格式压过协议外形，按目标协议命名，承接「协议外壳+自家字段」的厂商差异（如 kimi K3 顶层 `reasoning_effort`、思考不可关，配 `chat_completions` 且不声明 0 档）。映射在 `defaults` 合并后、`overrides` 合并前施加：映射恒压 defaults 与客户端参数，JSON 覆盖参数恒可压盖映射结果。模型声明的档位清单见 6.3 模型列举的 `efforts` 键（`name`=档号、`value`=上行值）；
+3. 参数按 `defaults ← 客户端请求参数 ← overrides` 递归合并（对象深合并，数组与标量整体替换）——3.5 所述合并由转发面在服务端执行；
 4. 清除配置（`strip`，见 3.3）在请求体定稿后最后施加：按配置的点路径整键删除字段并回收变空的中层对象，优先级高于 `defaults`/`overrides` 与协议整形——是剔除上游不收字段的最终手段；
 5. 客户端认证痕迹（`Authorization`/`x-api-key`/`x-goog-api-key`/`?key=`）剥除，换成 3.5 规则生成的账号认证头；
 6. 逐跳头（Connection 等）按 HTTP 规范不转发。
 
-### 7.3 模型列举
+### 6.3 模型列举
 
-列举端点返回**本服务已配置的启用中模型**（同 `/v1/models` 下发面的数据源），只列客户端当前协议可用的条目，外壳是各协议原生形态：anthropic 为 `{"data":[{"id","type":"model","display_name","created_at","efforts"}],"has_more":false}`，openai 为 `{"object":"list","data":[{"id","object":"model","created","owned_by","efforts"}]}`，gemini 为 `{"models":[{"name":"models/{id}","displayName","efforts"}]}`。每条模型的 `efforts` 是该模型的有效推理档清单 `[{"name","value"}]`：`name` 为数字档档号（`"0"` 固定为关闭思考，上行值 `none`），`value` 为发上游的档位字符串；空数组表示该模型不支持推理档。
+列举端点返回**本服务已配置的启用中模型**（与 Resolver 同源），只列客户端当前协议可用的条目，外壳是各协议原生形态：anthropic 为 `{"data":[{"id","type":"model","display_name","created_at","efforts"}],"has_more":false}`，openai 为 `{"object":"list","data":[{"id","object":"model","created","owned_by","efforts"}]}`，gemini 为 `{"models":[{"name":"models/{id}","displayName","efforts"}]}`。每条模型的 `efforts` 是该模型的有效推理档清单 `[{"name","value"}]`：`name` 为数字档档号（`"0"` 固定为关闭思考，上行值 `none`），`value` 为发上游的档位字符串；空数组表示该模型不支持推理档。
 
 anthropic 与 openai 客户端都打 `GET /v1/models`，按放钥位置分族：`x-api-key`（Anthropic SDK 的原生位置）回 anthropic 形态、只列 `anthropic` 协议模型；其余（Bearer、`?key=`）回 openai 形态、列 `chat_completions` 与 `responses` 协议模型。gemini 走 `GET /v1beta/models`，无撞车。
 
-### 7.4 错误形态
+### 6.4 错误形态
 
 转发面的错误不走 2.6 的统一信封——各协议 SDK 只认自家外壳：anthropic 为 `{"type":"error","error":{"type","message"}}`，openai 为 `{"error":{"message","type","code"}}`，gemini 为 `{"error":{"code","message","status"}}`。HTTP 状态与 2.7 错误码的映射和 httpapi 一致。
 
 ---
 
-## 8. 快速上手
+## 7. 快速上手
 
 ```bash
 # 0. 起栈（密钥必须显式传入，无默认值）
-MSU_ADMIN_KEY=admin-key MSU_DELIVERY_KEY=delivery-key docker compose up -d
+MSU_ADMIN_KEY=admin-key docker compose up -d
 
 # 1. 看有哪些内置 provider
 curl http://localhost:8080/admin/providers \
@@ -1403,13 +1249,17 @@ curl -X POST http://localhost:8080/admin/models \
   -H "Authorization: Bearer admin-key" -H "Content-Type: application/json" \
   -d '{"id":"ds-1/v4","account":"ds-1","native_model":"deepseek-v4.1-flash","protocol":"chat_completions","defaults":{"temperature":0.6},"overrides":{"max_tokens":8192}}'
 
-# 4. 调用方解析目标（数据面每次转发前调用）
-curl -X POST http://localhost:8080/v1/resolve \
-  -H "Authorization: Bearer delivery-key" -H "Content-Type: application/json" \
-  -d '{"model_id": "ds-1/v4"}'
+# 4. 启用代理转发面（Compose 已映射 12345，容器外访问须开放监听）
+curl -X PUT http://localhost:8080/admin/proxy-settings \
+  -H "Authorization: Bearer admin-key" -H "Content-Type: application/json" \
+  -d '{"api_key":"proxy-key","port":12345,"lan_open":true}'
+
+# 5. 通过转发面按 OpenAI 原生形态列举可用模型
+curl http://localhost:12345/v1/models \
+  -H "Authorization: Bearer proxy-key"
 ```
 
-调用方拿到 ResolvedTarget 后，自行以 `base_url + headers + native_model` 构造对上游的请求，并按 `defaults ← 自身请求参数 ← overrides` 叠加请求参数。
+AI 客户端将 Base URL 指向转发面监听地址、使用 `proxy-key`，即可按各自原生协议发送请求；真实上游凭据不会暴露给客户端。
 
 ---
 
@@ -1419,10 +1269,9 @@ curl -X POST http://localhost:8080/v1/resolve \
 |---|---|---|---|
 | `MSU_PG_DSN` | 是 | — | PostgreSQL 连接串，如 `postgres://msu:msu@localhost:5432/msu` |
 | `MSU_ADMIN_KEY` | 是 | — | 管理面密钥；**无默认值**，缺失时进程拒绝启动 |
-| `MSU_DELIVERY_KEY` | 是 | — | 下发面密钥；**无默认值**，缺失时进程拒绝启动 |
 | `MSU_LISTEN` | 否 | `:8080` | HTTP 监听地址 |
 | `MSU_REDIS_ADDR` | 否 | — | Redis 地址；缺省 = 不启用缓存（`/healthz` 的 `cache` 恒 `false`，读写直连 PG） |
 | `MSU_CACHE_TTL` | 否 | `5m` | 账号/模型缓存 TTL |
 | `MSU_QUOTA_TTL` | 否 | `60s` | 额度与上游模型清单缓存 TTL |
 
-> 代理转发面（§7）的配置**不走环境变量**：密钥、端口、监听范围落库并由管理面修改（5.14/5.15），应用后立即生效。
+> 代理转发面（§6）的配置**不走环境变量**：密钥、端口、监听范围落库并由管理面修改（5.14/5.15），应用后立即生效。

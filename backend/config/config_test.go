@@ -12,9 +12,8 @@ func envOf(kv map[string]string) Getenv {
 
 func fullEnv() map[string]string {
 	return map[string]string{
-		"MSU_PG_DSN":       "postgres://u:p@localhost:5432/msu",
-		"MSU_ADMIN_KEY":    "admin-secret",
-		"MSU_DELIVERY_KEY": "delivery-secret",
+		"MSU_PG_DSN":    "postgres://u:p@localhost:5432/msu",
+		"MSU_ADMIN_KEY": "admin-secret",
 	}
 }
 
@@ -38,7 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadMissingRequired(t *testing.T) {
-	for _, key := range []string{"MSU_PG_DSN", "MSU_ADMIN_KEY", "MSU_DELIVERY_KEY"} {
+	for _, key := range []string{"MSU_PG_DSN", "MSU_ADMIN_KEY"} {
 		env := fullEnv()
 		delete(env, key)
 		_, err := LoadFrom(envOf(env))
@@ -56,7 +55,7 @@ func TestLoadMissingAllNamesEach(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, key := range []string{"MSU_PG_DSN", "MSU_ADMIN_KEY", "MSU_DELIVERY_KEY"} {
+	for _, key := range []string{"MSU_PG_DSN", "MSU_ADMIN_KEY"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error %q should name %s", err, key)
 		}
