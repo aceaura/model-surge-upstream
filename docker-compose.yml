@@ -1,5 +1,6 @@
 services:
   postgres:
+    container_name: model-surge-upstream-postgres
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -15,6 +16,7 @@ services:
       retries: 10
 
   redis:
+    container_name: model-surge-upstream-redis
     image: redis:7-alpine
     restart: unless-stopped
     healthcheck:
@@ -24,6 +26,7 @@ services:
       retries: 10
 
   backend:
+    container_name: model-surge-upstream-backend
     build: ./backend
     restart: unless-stopped
     # 固定 hostname:kiro 设备指纹由 hostname+username 派生,不固定则每次
