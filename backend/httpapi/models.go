@@ -32,8 +32,10 @@ type modelRequest struct {
 	// EffortEnabled 推理档转换总开关:缺省=true(保旧行为),false=不读不写不剥离。
 	EffortEnabled *bool `json:"effort_enabled"`
 	// Strip 清除配置:缺省(null)不改现状,数组=显式点路径列表(空数组=清空)。
-	Strip   json.RawMessage `json:"strip"`
-	Enabled *bool           `json:"enabled"`
+	Strip json.RawMessage `json:"strip"`
+	// RetryMaxAttempts 缺省不改现状；1=关闭重试，默认 3，合法范围 1..4。
+	RetryMaxAttempts *int  `json:"retry_max_attempts"`
+	Enabled          *bool `json:"enabled"`
 }
 
 func (r modelRequest) input(id string) model.Input {
@@ -55,6 +57,9 @@ func (r modelRequest) input(id string) model.Input {
 	}
 	if r.EffortEnabled != nil {
 		in.EffortEnabled = *r.EffortEnabled
+	}
+	if r.RetryMaxAttempts != nil {
+		in.RetryMaxAttempts = *r.RetryMaxAttempts
 	}
 	if r.Enabled != nil {
 		in.Enabled = *r.Enabled

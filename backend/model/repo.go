@@ -20,7 +20,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/strip"
 )
 
-const columns = `id, account, native_model, protocol, defaults, overrides, efforts, effort_format, effort_in, effort_off, effort_budgets, effort_enabled, strip, enabled, created_at, updated_at, sort_order`
+const columns = `id, account, native_model, protocol, defaults, overrides, efforts, effort_format, effort_in, effort_off, effort_budgets, effort_enabled, strip, retry_max_attempts, enabled, created_at, updated_at, sort_order`
 
 // AccountLookup 提供账号存在性与其 provider 规格。由上层注入，
 // 避免 model 包横向依赖 account 包。
@@ -61,8 +61,11 @@ type Input struct {
 	EffortEnabled bool
 	// Strip 清除配置原始 JSON:空=跟随现状(Create 落 [],Update 保留旧值),
 	// 数组=显式点路径列表(保存期校验形态)。
-	Strip   json.RawMessage
-	Enabled bool
+	Strip json.RawMessage
+	// RetryMaxAttempts 最大尝试次数（含首次）：0=跟随现状（Create 默认 3，
+	// Update 保留旧值），1=关闭重试，合法范围 1..4。
+	RetryMaxAttempts int
+	Enabled          bool
 	// NewID 改名目标（仅 Update 使用）：空=沿用 ID；非空且不同于 ID 时把
 	// 记录主键改写为 NewID，同事务随迁 chat_sessions.model_id。
 	// usage_logs 是历史流水，保留改名前的旧标识。
@@ -84,11 +87,11 @@ func (r *Repo) Create(ctx context.Context, in Input) (Model, error) {
 
 	persist := func() error {
 		_, err := r.pool.Exec(ctx, `INSERT INTO models (`+columns+`)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			m.ID, m.Account, m.NativeModel, m.Protocol,
 			[]byte(m.Defaults), []byte(m.Overrides), []byte(m.Efforts),
 			m.EffortFormat, m.EffortIn, m.EffortOff, []byte(marshalBudgets(m.EffortBudgets)),
-			m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.Enabled, m.CreatedAt, m.UpdatedAt, m.SortOrder)
+			m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.RetryMaxAttempts, m.Enabled, m.CreatedAt, m.UpdatedAt, m.SortOrder)
 		return mapWriteErr(err, m.ID)
 	}
 	if err := cache.WriteThrough(ctx, r.cache, cache.ModelKey(m.ID), m, persist); err != nil {
@@ -171,6 +174,9 @@ func (r *Repo) Update(ctx context.Context, in Input) (Model, error) {
 	if len(in.Strip) == 0 {
 		in.Strip = json.RawMessage(marshalStrip(existing.Strip))
 	}
+	if in.RetryMaxAttempts == 0 {
+		in.RetryMaxAttempts = existing.RetryMaxAttempts
+	}
 	newID := strings.TrimSpace(in.NewID)
 	rename := newID != "" && newID != existing.ID
 	if rename {
@@ -190,11 +196,11 @@ func (r *Repo) Update(ctx context.Context, in Input) (Model, error) {
 				account=$2, native_model=$3, protocol=$4,
 				defaults=$5, overrides=$6, efforts=$7, effort_format=$8,
 				effort_in=$9, effort_off=$10, effort_budgets=$11, effort_enabled=$12,
-				strip=$13, enabled=$14, updated_at=$15 WHERE id=$1`,
+				strip=$13, retry_max_attempts=$14, enabled=$15, updated_at=$16 WHERE id=$1`,
 				m.ID, m.Account, m.NativeModel, m.Protocol,
 				[]byte(m.Defaults), []byte(m.Overrides), []byte(m.Efforts),
 				m.EffortFormat, m.EffortIn, m.EffortOff, []byte(marshalBudgets(m.EffortBudgets)),
-				m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.Enabled, m.UpdatedAt)
+				m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.RetryMaxAttempts, m.Enabled, m.UpdatedAt)
 			if err != nil {
 				return apperr.Wrap(apperr.StorageError, "update model", err)
 			}
@@ -213,11 +219,11 @@ func (r *Repo) Update(ctx context.Context, in Input) (Model, error) {
 			id=$2, account=$3, native_model=$4, protocol=$5,
 			defaults=$6, overrides=$7, efforts=$8, effort_format=$9,
 			effort_in=$10, effort_off=$11, effort_budgets=$12, effort_enabled=$13,
-			strip=$14, enabled=$15, updated_at=$16 WHERE id=$1`,
+			strip=$14, retry_max_attempts=$15, enabled=$16, updated_at=$17 WHERE id=$1`,
 			existing.ID, m.ID, m.Account, m.NativeModel, m.Protocol,
 			[]byte(m.Defaults), []byte(m.Overrides), []byte(m.Efforts),
 			m.EffortFormat, m.EffortIn, m.EffortOff, []byte(marshalBudgets(m.EffortBudgets)),
-			m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.Enabled, m.UpdatedAt)
+			m.EffortEnabled, []byte(marshalStrip(m.Strip)), m.RetryMaxAttempts, m.Enabled, m.UpdatedAt)
 		if err != nil {
 			return mapWriteErr(err, m.ID)
 		}
@@ -363,22 +369,30 @@ func (r *Repo) validate(ctx context.Context, in Input) (Model, error) {
 	if err := validateEffortPairs(pairs, effortIn, format, effort.Auto(efforts)); err != nil {
 		return Model{}, err
 	}
+	retryMaxAttempts := in.RetryMaxAttempts
+	if retryMaxAttempts == 0 {
+		retryMaxAttempts = DefaultRetryMaxAttempts
+	}
+	if retryMaxAttempts < 1 || retryMaxAttempts > 4 {
+		return Model{}, apperr.New(apperr.InvalidRequest, "retry_max_attempts must be between 1 and 4")
+	}
 
 	return Model{
-		ID:            id,
-		Account:       accountName,
-		NativeModel:   native,
-		Protocol:      in.Protocol,
-		Defaults:      defaults,
-		Overrides:     overrides,
-		Efforts:       efforts,
-		EffortFormat:  format,
-		EffortIn:      effortIn,
-		EffortOff:     effortOff,
-		EffortBudgets: budgets,
-		EffortEnabled: in.EffortEnabled,
-		Strip:         stripPaths,
-		Enabled:       in.Enabled,
+		ID:               id,
+		Account:          accountName,
+		NativeModel:      native,
+		Protocol:         in.Protocol,
+		Defaults:         defaults,
+		Overrides:        overrides,
+		Efforts:          efforts,
+		EffortFormat:     format,
+		EffortIn:         effortIn,
+		EffortOff:        effortOff,
+		EffortBudgets:    budgets,
+		EffortEnabled:    in.EffortEnabled,
+		Strip:            stripPaths,
+		RetryMaxAttempts: retryMaxAttempts,
+		Enabled:          in.Enabled,
 	}, nil
 }
 
@@ -547,7 +561,7 @@ func scan(s scanner) (Model, error) {
 	)
 	if err := s.Scan(&m.ID, &m.Account, &m.NativeModel, &m.Protocol,
 		&defaults, &overrides, &efforts, &m.EffortFormat, &m.EffortIn, &m.EffortOff,
-		&budgets, &m.EffortEnabled, &stripRaw, &m.Enabled, &m.CreatedAt, &m.UpdatedAt, &m.SortOrder); err != nil {
+		&budgets, &m.EffortEnabled, &stripRaw, &m.RetryMaxAttempts, &m.Enabled, &m.CreatedAt, &m.UpdatedAt, &m.SortOrder); err != nil {
 		return Model{}, err
 	}
 	m.Defaults = json.RawMessage(defaults)

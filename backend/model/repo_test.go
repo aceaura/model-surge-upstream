@@ -181,6 +181,43 @@ func TestStripConfig(t *testing.T) {
 	}
 }
 
+func TestRetryMaxAttemptsConfig(t *testing.T) {
+	repo, _ := fixtures(t)
+	ctx := context.Background()
+	created, err := repo.Create(ctx, input())
+	if err != nil {
+		t.Fatalf("create default: %v", err)
+	}
+	if created.RetryMaxAttempts != DefaultRetryMaxAttempts {
+		t.Fatalf("default retry_max_attempts=%d", created.RetryMaxAttempts)
+	}
+
+	updated, err := repo.Update(ctx, Input{ID: created.ID, RetryMaxAttempts: 1, EffortEnabled: true, Enabled: true})
+	if err != nil {
+		t.Fatalf("disable retry: %v", err)
+	}
+	if updated.RetryMaxAttempts != 1 {
+		t.Fatalf("disabled retry_max_attempts=%d", updated.RetryMaxAttempts)
+	}
+	got, err := repo.Get(ctx, created.ID)
+	if err != nil || got.RetryMaxAttempts != 1 {
+		t.Fatalf("round trip retry_max_attempts=%d err=%v", got.RetryMaxAttempts, err)
+	}
+	updated, err = repo.Update(ctx, Input{ID: created.ID, EffortEnabled: true, Enabled: true})
+	if err != nil || updated.RetryMaxAttempts != 1 {
+		t.Fatalf("omitted retry should preserve 1, got %d err=%v", updated.RetryMaxAttempts, err)
+	}
+
+	for _, bad := range []int{-1, 5} {
+		in := input()
+		in.ID = fmt.Sprintf("kimi-1/bad-retry-%d", bad)
+		in.RetryMaxAttempts = bad
+		if _, err := repo.Create(ctx, in); err == nil || apperr.CodeOf(err) != apperr.InvalidRequest {
+			t.Errorf("retry_max_attempts=%d should be invalid_request, err=%v", bad, err)
+		}
+	}
+}
+
 func TestCreateRejects(t *testing.T) {
 	repo, _ := fixtures(t)
 	ctx := context.Background()

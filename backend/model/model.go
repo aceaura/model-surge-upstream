@@ -9,6 +9,9 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/effort"
 )
 
+// DefaultRetryMaxAttempts 是模型未显式配置时的最大尝试次数（含首次）。
+const DefaultRetryMaxAttempts = 3
+
 type Model struct {
 	ID          string          `json:"id"`
 	Account     string          `json:"account"`
@@ -41,6 +44,9 @@ type Model struct {
 	// 按路径整键删除字段(优先级高于 defaults/overrides 与协议整形),
 	// 删除后回收变空的中层对象;空列表=不清除。
 	Strip []string `json:"strip"`
+	// RetryMaxAttempts 是瞬时上游故障的最大尝试次数（含首次）：1=不重试，
+	// 默认 3；只在响应尚未下发给客户端前重试。
+	RetryMaxAttempts int `json:"retry_max_attempts"`
 	// EffortsEffective 是算好的有效支持列表（不落库；仓储读出为 nil，
 	// 由能访问上游的 httpapi/resolve 层现算填充），对话页按它渲染
 	// 档位选择器（name 显示、value 上行），发送侧按 value 校验所选档位。

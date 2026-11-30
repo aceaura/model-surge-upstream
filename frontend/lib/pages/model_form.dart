@@ -95,6 +95,9 @@ class _ModelFormState extends State<ModelForm> {
     for (final p in _source?.strip ?? const <String>[]) _StripRow(p),
   ];
 
+  // 瞬时故障最大尝试次数（含首次）：1=关闭重试，默认 3。
+  late int _retryMaxAttempts = _source?.retryMaxAttempts ?? 3;
+
   List<_EffortRow> _initialEffort() {
     final source = _source;
     if (source == null) return <_EffortRow>[];
@@ -204,6 +207,7 @@ class _ModelFormState extends State<ModelForm> {
           effortBudgets: _effortBudgets,
           effortEnabled: _effortEnabled,
           strip: strip,
+          retryMaxAttempts: _retryMaxAttempts,
           enabled: _enabled,
         );
       } else {
@@ -221,6 +225,7 @@ class _ModelFormState extends State<ModelForm> {
           effortBudgets: _effortBudgets,
           effortEnabled: _effortEnabled,
           strip: strip,
+          retryMaxAttempts: _retryMaxAttempts,
           enabled: _enabled,
         );
       }
@@ -266,6 +271,8 @@ class _ModelFormState extends State<ModelForm> {
             _effortSection(),
             const SizedBox(height: 26),
             _paramsSection(),
+            const SizedBox(height: 26),
+            _retrySection(),
             const SizedBox(height: 26),
             _stripSection(),
           ],
@@ -825,6 +832,47 @@ class _ModelFormState extends State<ModelForm> {
             helper: '强制值，优先级最高',
             controller: _overrides,
             onValidityChanged: (ok) => setState(() => _overridesValid = ok),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── 故障重试(最大尝试次数,含首次)──
+
+  Widget _retrySection() {
+    final closed = _retryMaxAttempts == 1;
+    return CollapsibleSection(
+      icon: Icons.replay_outlined,
+      title: '故障重试',
+      subtitle: closed ? '已关闭' : '最多尝试 $_retryMaxAttempts 次（含首次）',
+      initiallyExpanded: _retryMaxAttempts != 3,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LabeledField(
+            label: '最大尝试次数',
+            child: StyledDropdownFormField(
+              key: const ValueKey('model-retry-max-attempts'),
+              value: '$_retryMaxAttempts',
+              options: const ['1', '2', '3', '4'],
+              labelOf: (v) => switch (v) {
+                '1' => '1 次（不重试）',
+                '3' => '3 次（默认）',
+                _ => '$v 次',
+              },
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _retryMaxAttempts = int.parse(v));
+              },
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '包含首次请求；1 次 = 不自动重试。仅对 429、5xx、响应前的网络错误\n'
+            '及已确认的瞬时上游错误生效；流式内容开始返回后不再重试。',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),

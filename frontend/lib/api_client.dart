@@ -258,6 +258,7 @@ class ApiClient {
     Map<String, int>? effortBudgets,
     bool effortEnabled = true,
     List<String>? strip,
+    int retryMaxAttempts = 3,
     bool enabled = true,
   }) async {
     final body = await _send(
@@ -282,6 +283,7 @@ class ApiClient {
         'effort_enabled': effortEnabled,
         // 清除配置:恒带键,点路径数组(空数组=不清除)。
         'strip': ?strip,
+        'retry_max_attempts': retryMaxAttempts,
         'enabled': enabled,
       },
     );
@@ -303,6 +305,7 @@ class ApiClient {
     Map<String, int>? effortBudgets,
     bool effortEnabled = true,
     List<String>? strip,
+    int? retryMaxAttempts,
     required bool enabled,
   }) async {
     final body = await _send(
@@ -325,6 +328,8 @@ class ApiClient {
         'effort_enabled': effortEnabled,
         // 表单恒带键:空数组=清空清除配置;缺省不带键=不改现状。
         'strip': ?strip,
+        // 局部更新（如启停）省略保留；模型表单恒带当前值。
+        'retry_max_attempts': ?retryMaxAttempts,
         'enabled': enabled,
       },
     );

@@ -134,6 +134,12 @@ ALTER TABLE models ADD COLUMN IF NOT EXISTS effort_enabled BOOLEAN NOT NULL DEFA
 -- 协议整形),删除后回收变空的中层对象;空数组=不清除。
 ALTER TABLE models ADD COLUMN IF NOT EXISTS strip JSONB NOT NULL DEFAULT '[]';
 
+-- retry_max_attempts 为瞬时故障最大尝试次数（含首次）：默认 3=失败后再试
+-- 两次，1=关闭重试；仅在响应尚未下发给客户端前生效。
+ALTER TABLE models ADD COLUMN IF NOT EXISTS retry_max_attempts SMALLINT NOT NULL DEFAULT 3;
+ALTER TABLE models DROP CONSTRAINT IF EXISTS models_retry_max_attempts_check;
+ALTER TABLE models ADD CONSTRAINT models_retry_max_attempts_check CHECK (retry_max_attempts BETWEEN 1 AND 4);
+
 CREATE INDEX IF NOT EXISTS models_account_idx ON models(account);
 
 -- 代理转发面配置：单行表（id 恒为 1）。api_key 为空表示转发面关闭。

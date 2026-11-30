@@ -209,6 +209,7 @@ void main() {
         expect(submitted!['protocol'], 'anthropic');
         expect(submitted!.containsKey('context_window'), isFalse);
         expect(submitted!.containsKey('compact'), isFalse);
+        expect(submitted!['retry_max_attempts'], 3);
         if (mode != 'create') {
           expect(submitted!['defaults'], {'temperature': 0.6});
           expect(submitted!['overrides'], {'max_tokens': 8192});
@@ -1220,5 +1221,77 @@ void main() {
 
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('故障重试:分区位于附加参数与清除配置之间,可关闭并随提交', (tester) async {
+    Map<String, dynamic>? sentBody;
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((req) async {
+        sentBody =
+            jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
+        return http.Response('{}', 200);
+      }),
+    );
+    await pumpForm(tester, client: client);
+
+    expect(find.text('最多尝试 3 次（含首次）'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('故障重试')).dy,
+      greaterThan(tester.getTopLeft(find.text('附加参数')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('故障重试')).dy,
+      lessThan(tester.getTopLeft(find.text('清除配置')).dy),
+    );
+
+    final section = find.text('故障重试');
+    await tester.ensureVisible(section);
+    await tester.pumpAndSettle();
+    await tester.tap(section);
+    await tester.pumpAndSettle();
+    final dropdown = find.byKey(const ValueKey('model-retry-max-attempts'));
+    expect(
+      tester.widget<StyledDropdown>(dropdownIn('model-retry-max-attempts')).value,
+      '3',
+    );
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1 次（不重试）'));
+    await tester.pumpAndSettle();
+    expect(find.text('已关闭'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('model-id')), 'kimi-1/retry');
+    await tester.enterText(
+      find.byKey(const ValueKey('model-native')),
+      'kimi-k2-turbo',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, '创建'));
+    await tester.pumpAndSettle();
+    expect(sentBody, isNotNull);
+    expect(sentBody!['retry_max_attempts'], 1);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('故障重试:非默认存量值回填并展开', (tester) async {
+    final editing = UpstreamModel.fromJson(const {
+      'id': 'kimi-1/retry',
+      'account': 'kimi-1',
+      'native_model': 'kimi-k2-turbo',
+      'protocol': 'anthropic',
+      'defaults': <String, dynamic>{},
+      'overrides': <String, dynamic>{},
+      'retry_max_attempts': 4,
+      'enabled': true,
+    });
+    await pumpForm(tester, editing: editing);
+    expect(find.text('最多尝试 4 次（含首次）'), findsOneWidget);
+    expect(
+      tester.widget<StyledDropdown>(dropdownIn('model-retry-max-attempts')).value,
+      '4',
+    );
   });
 }

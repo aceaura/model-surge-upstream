@@ -498,4 +498,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(modelsCalls, 2); // 激活沿重拉一次
   });
+
+  testWidgets('重试强度仅在非默认时标记:关闭与4次可见,默认3次不占位', (
+    tester,
+  ) async {
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        final Map<String, dynamic> payload;
+        if (request.url.path == '/admin/models') {
+          payload = {
+            'models': [
+              for (final (id, attempts) in [('a-1/default', 3), ('a-1/off', 1), ('a-1/four', 4)])
+                {
+                  'id': id,
+                  'account': 'a-1',
+                  'native_model': 'native',
+                  'protocol': 'chat_completions',
+                  'defaults': <String, dynamic>{},
+                  'overrides': <String, dynamic>{},
+                  'retry_max_attempts': attempts,
+                  'enabled': true,
+                },
+            ],
+          };
+        } else if (request.url.path == '/admin/accounts') {
+          payload = {'accounts': <dynamic>[]};
+        } else if (request.url.path == '/admin/providers') {
+          payload = {'providers': <dynamic>[]};
+        } else {
+          payload = {};
+        }
+        return http.Response(jsonEncode(payload), 200,
+            headers: {'content-type': 'application/json'});
+      }),
+    );
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(),
+      home: Scaffold(
+        body: AllModelsPage(client: client, onOpenSettings: () {}),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('已关闭重试'), findsOneWidget);
+    expect(find.textContaining('最多尝试 4 次'), findsOneWidget);
+    expect(find.textContaining('最多尝试 3 次'), findsNothing);
+    expect(find.textContaining('账号 a-1'), findsNWidgets(3));
+  });
 }

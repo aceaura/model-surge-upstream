@@ -519,7 +519,7 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request, fam family, ta
 		}
 		writeFamilyError(w, fam, err)
 	}
-	resp, err := h.client.Do(up)
+	resp, err := h.doWithRetry(up, build, target)
 	if err != nil {
 		ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf("← error model=%s account=%s: %v", target.ModelID, target.Account, err))
 		// kiro 传输层的请求校验错误(unsupported path/超长度/max_tokens 缺失等)
@@ -563,7 +563,7 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request, fam family, ta
 			url += "?" + q
 		}
 		if up, err = build(target.Headers); err == nil {
-			resp, err = h.client.Do(up)
+			resp, err = h.doWithRetry(up, build, target)
 		}
 		if err != nil {
 			ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf("← error model=%s account=%s: %v", target.ModelID, target.Account, err))

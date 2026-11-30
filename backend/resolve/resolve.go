@@ -55,6 +55,20 @@ type ResolvedTarget struct {
 	// Strip 是清除配置:点路径列表,上行请求体定稿后按路径整键删除
 	// (优先级最高),空列表=不清除。
 	Strip []string `json:"strip,omitempty"`
+	// RetryMaxAttempts 是瞬时故障最大尝试次数（含首次）；0 仅用于手工构造
+	// 目标，读取时按模型默认值 3 处理。kiro 原生链有自己的重试，不叠加。
+	RetryMaxAttempts int `json:"retry_max_attempts"`
+}
+
+// RetryAttempts 返回转发面实际使用的最大尝试次数（含首次）。
+func (t ResolvedTarget) RetryAttempts() int {
+	if t.ProviderID == kiro.ProviderID {
+		return 1
+	}
+	if t.RetryMaxAttempts == 0 {
+		return model.DefaultRetryMaxAttempts
+	}
+	return t.RetryMaxAttempts
 }
 
 // 认证头名。
@@ -169,22 +183,23 @@ func (r *Resolver) Resolve(ctx context.Context, modelID string) (ResolvedTarget,
 	}
 
 	return ResolvedTarget{
-		ModelID:       m.ID,
-		Account:       acc.Name,
-		ProviderID:    spec.ID,
-		Protocol:      m.Protocol,
-		BaseURL:       acc.EffectiveBaseURL(spec),
-		NativeModel:   m.NativeModel,
-		Headers:       headers,
-		Defaults:      m.Defaults,
-		Overrides:     m.Overrides,
-		Efforts:       r.effectiveEfforts(ctx, acc.Name, m),
-		EffortFormat:  effort.NormalizeFormat(m.EffortFormat),
-		EffortIn:      m.EffortIn,
-		EffortOff:     m.EffortOff,
-		EffortBudgets: m.EffortBudgets,
-		EffortEnabled: m.EffortEnabled,
-		Strip:         m.Strip,
+		ModelID:          m.ID,
+		Account:          acc.Name,
+		ProviderID:       spec.ID,
+		Protocol:         m.Protocol,
+		BaseURL:          acc.EffectiveBaseURL(spec),
+		NativeModel:      m.NativeModel,
+		Headers:          headers,
+		Defaults:         m.Defaults,
+		Overrides:        m.Overrides,
+		Efforts:          r.effectiveEfforts(ctx, acc.Name, m),
+		EffortFormat:     effort.NormalizeFormat(m.EffortFormat),
+		EffortIn:         m.EffortIn,
+		EffortOff:        m.EffortOff,
+		EffortBudgets:    m.EffortBudgets,
+		EffortEnabled:    m.EffortEnabled,
+		Strip:            m.Strip,
+		RetryMaxAttempts: m.RetryMaxAttempts,
 	}, nil
 }
 

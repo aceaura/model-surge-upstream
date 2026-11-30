@@ -521,6 +521,10 @@ class _AllModelsPageState extends State<AllModelsPage> {
                         '上游 ${m.nativeModel}',
                         if (m.defaults.isNotEmpty) '默认参数 ${m.defaults.length} 项',
                         if (m.overrides.isNotEmpty) '覆盖参数 ${m.overrides.length} 项',
+                        if (m.retryMaxAttempts != 3)
+                          m.retryMaxAttempts == 1
+                              ? '已关闭重试'
+                              : '最多尝试 ${m.retryMaxAttempts} 次',
                       ].join('   '),
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: t.faint),

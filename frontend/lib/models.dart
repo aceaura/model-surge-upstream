@@ -292,6 +292,7 @@ class UpstreamModel {
     this.effortBudgets = const {},
     this.effortEnabled = true,
     this.strip = const [],
+    this.retryMaxAttempts = 3,
   });
 
   final String id;
@@ -334,6 +335,9 @@ class UpstreamModel {
   /// 整键删除字段(优先级高于 defaults/overrides 与协议整形),空=不清除。
   final List<String> strip;
 
+  /// 瞬时故障最大尝试次数（含首次）：1=关闭重试，默认 3。
+  final int retryMaxAttempts;
+
   factory UpstreamModel.fromJson(Map<String, dynamic> json) => UpstreamModel(
     id: json['id'] as String,
     account: json['account'] as String? ?? '',
@@ -357,6 +361,7 @@ class UpstreamModel {
     strip: (json['strip'] as List<dynamic>? ?? const [])
         .map((e) => e as String)
         .toList(),
+    retryMaxAttempts: json['retry_max_attempts'] as int? ?? 3,
   );
 }
 

@@ -266,6 +266,7 @@ Authorization: Bearer <密钥>
 | `defaults` | object | 恒有 | 缺省填充参数：调用方缺什么补什么；空对象表示无 |
 | `overrides` | object | 恒有 | 强制覆盖参数：无论调用方给什么都压盖；空对象表示无 |
 | `strip` | array&lt;string&gt; | 恒有（管理面形态） | 清除配置：点路径列表（如 `metadata.user_id`），上行请求体定稿后按路径整键删除字段——最后施加，优先级高于 `defaults`/`overrides` 与协议整形（如 codex 硬约束）；删除后回收变空的中层对象。空数组表示不清除 |
+| `retry_max_attempts` | int | 恒有 | 瞬时故障最大尝试次数（含首次），默认 `3`，合法范围 `1–4`；`1`=关闭自动重试。仅对 429、500、502、503、504、响应头前的瞬时网络错误及 kimi 已确认的 tokenization 400 生效；响应开始下发后不重试 |
 | `effort_format` | string | 恒有（管理面形态） | effort 写入格式：空串=协议内置映射（按出站协议选字段：responses=`reasoning.effort`、chat_completions=顶层 `reasoning_effort`、anthropic=`output_config.effort`（none 改写 `thinking.type=disabled`）、gemini=`thinkingConfig.thinkingLevel` 大写）；非空=显式格式压过协议外形，按目标协议命名，承接「协议外壳+自家字段」的厂商差异。选档后网关先按档号在 `efforts` 元数据里查值（查不到不落字段，上游吃自家默认），再按此格式写入。合法取值：`chat_completions`（OpenAI Chat 协议格式，顶层 `reasoning_effort`）、`responses`（OpenAI Responses 协议格式，嵌套 `reasoning.effort`）、`anthropic`（Anthropic 协议格式，`output_config.effort`）、`gemini`（Gemini 协议格式，`thinkingConfig.thinkingLevel` 大写）。none（关闭思考）是否上行不由格式特判：模型在 `efforts` 里声明 0=none 就会原样上发（百炼 qwen3.8 官方 none 映射 `enable_thinking=False`；OpenAI chat 值域含 none），上游思考恒开不可关的（kimi、codex）不声明 0 档即可 |
 | `enabled` | bool | 恒有 | 模型开关；`false` 时 resolve 返回 `409 model_disabled` |
 | `created_at` | time | 恒有 | |
@@ -300,6 +301,7 @@ Authorization: Bearer <密钥>
 | `defaults` | object | 恒有 | 转发或对话服务构造请求体时用于缺省填充 |
 | `overrides` | object | 恒有 | 转发或对话服务构造请求体时用于强制覆盖 |
 | `strip` | array&lt;string&gt; | 非空时 | 清除配置（3.3）：请求体定稿后按这些点路径整键删除字段；空数组时字段缺省 |
+| `retry_max_attempts` | int | 恒有 | 转发面瞬时故障最大尝试次数（含首次），语义见 3.3 |
 
 `headers` 的构成规则：
 
@@ -878,6 +880,7 @@ POST /admin/models
 | `defaults` | object | 否 | 须为 JSON 对象（数组/标量返回 `400 invalid_json`）；缺省或 `null` 落库为 `{}` | 缺省填充参数 |
 | `overrides` | object | 否 | 同 `defaults` | 强制覆盖参数 |
 | `strip` | array&lt;string&gt; | 否 | 点路径字符串数组，每条路径点分隔且每段非空（非法返回 `400 invalid_request`）；缺省落库为 `[]` | 清除配置：上行请求体定稿后按路径整键删除字段，最后施加、优先级最高 |
+| `retry_max_attempts` | int | 否 | `1–4`，缺省 `3`；非法返回 `400 invalid_request` | 瞬时故障最大尝试次数（含首次）；`1`=关闭重试，详见 6.2 |
 | `effort_format` | string | 否 | 缺省或空串 = 协议内置映射；非空须为 3.3 列出的格式枚举之一，非法返回 `400` | effort 写入格式，见 3.3 与 6.2 第 2 条 |
 | `enabled` | bool | 否 | 缺省 `true` | 模型开关 |
 
@@ -982,6 +985,7 @@ PUT /admin/models/{id...}
 | `defaults` / `overrides` | 置 `{}`（清除） |
 | `effort_format` | **省略（`null`）保留原值**；显式空串 = 回协议内置映射 |
 | `strip` | **省略保留原值**；显式数组替换（空数组 = 清空清除配置） |
+| `retry_max_attempts` | **省略保留原值**；显式 `1–4` 替换，`1`=关闭自动重试 |
 | `enabled` | 置 `true`（重新启用） |
 
 **请求体结构**（完整替换形态；`id` 不出现在请求体中）：
@@ -1216,6 +1220,8 @@ curl -X POST http://localhost:12344/admin/models/reorder \
 4. 清除配置（`strip`，见 3.3）在请求体定稿后最后施加：按配置的点路径整键删除字段并回收变空的中层对象，优先级高于 `defaults`/`overrides` 与协议整形——是剔除上游不收字段的最终手段；
 5. 客户端认证痕迹（`Authorization`/`x-api-key`/`x-goog-api-key`/`?key=`）剥除，换成 3.5 规则生成的账号认证头；
 6. 逐跳头（Connection 等）按 HTTP 规范不转发。
+
+**瞬时故障自动重试**：模型的 `retry_max_attempts` 控制最大尝试次数（含首次，默认 3，1=关闭）。仅对 HTTP 429/500/502/503/504、响应头收到前的瞬时网络错误，以及 kimi 精确匹配的 `Invalid request: tokenization failed` 400 重试；其余 4xx 原样返回。退避约 0.5s、1.5s（±20% 抖动），`Retry-After` 遵从但封顶 2s。只在尚未向客户端写出任何响应时重试；响应头或流式内容一旦下发即不再重试，客户端取消时立即停止。kiro 原生链保留自己的重试机制，不再叠加这一层。
 
 ### 6.3 模型列举
 
