@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
 import 'package:msu_admin/api_client.dart';
 import 'package:msu_admin/attachments/image_source.dart';
 import 'package:msu_admin/pages/chat_page.dart';
@@ -34,6 +37,18 @@ class _FakeImageSource implements ImageSource {
 
 PendingImage _tinyPending() =>
     PendingImage(mime: 'image/png', bytes: base64Decode(kTinyPng));
+
+/// 噪点 PNG：几乎压不动，字节数≈原始像素量，1500×1150≈5MB 稳定超限。
+Uint8List _oversizeNoisePng(int seed) {
+  final rnd = Random(seed);
+  final noise = img.Image(width: 1500, height: 1150);
+  for (var y = 0; y < 1150; y++) {
+    for (var x = 0; x < 1500; x++) {
+      noise.setPixelRgb(x, y, rnd.nextInt(256), rnd.nextInt(256), rnd.nextInt(256));
+    }
+  }
+  return img.encodePng(noise);
+}
 
 /// 会话/消息/模型的可变夹具：记录改名、删除、清除、发送四类写操作。
 class _Stub {
@@ -335,7 +350,7 @@ void main() {
     await tester.pumpAndSettle();
     // 气泡原有 1 张 + strip 新增 1 张缩略图；提示行出现。
     expect(find.byType(Image), findsNWidgets(2));
-    expect(find.text('图片需模型支持视觉输入，单张不超过 4 MB，最多 4 张'),
+    expect(find.text('图片需模型支持视觉输入，最多 4 张；超 4 MB 自动转 JPEG 压缩'),
         findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '这张报错帮我看看');
@@ -347,8 +362,61 @@ void main() {
       {'mime': 'image/png', 'data': kTinyPng},
     ]);
     expect(find.text('收到'), findsOneWidget, reason: '助手回复落屏');
-    expect(find.text('图片需模型支持视觉输入，单张不超过 4 MB，最多 4 张'), findsNothing,
+    expect(find.text('图片需模型支持视觉输入，最多 4 张；超 4 MB 自动转 JPEG 压缩'), findsNothing,
         reason: '发送成功后 strip 清空');
+  });
+
+  testWidgets('oversize image auto-compresses to JPEG and sends within limit',
+      (tester) async {
+    final big = _oversizeNoisePng(7);
+    expect(big.length, greaterThan(4 << 20));
+
+    final stub = await _pumpChat(tester,
+        imageSource: _FakeImageSource(
+            picked: [PendingImage(mime: 'image/png', bytes: big)]));
+    await tester.tap(find.byTooltip('添加图片（也可 Ctrl+V 粘贴截图）'));
+    await tester.pump();
+    // 压缩在 isolate 真异步跑,runAsync 放行真实事件循环等它完成。
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 8)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsNWidgets(2), reason: '超限图压缩后仍入队');
+    expect(find.text('已自动压缩 1 张超限图片为 JPEG'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '看这张');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+
+    final sent = stub.sent.single['images'] as List;
+    expect(sent.single['mime'], 'image/jpeg');
+    expect(base64Decode(sent.single['data'] as String).length,
+        lessThanOrEqualTo(4 << 20));
+
+    // 冲刷提示框驻留定时器,避免遗留 Timer。
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('oversize clipboard paste auto-compresses to JPEG', (tester) async {
+    final big = _oversizeNoisePng(11);
+    await _pumpChat(tester,
+        imageSource: _FakeImageSource(
+            clipboard: PendingImage(mime: 'image/png', bytes: big)));
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 8)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsNWidgets(2), reason: '粘贴超限图压缩后入队');
+    expect(find.text('已自动压缩 1 张超限图片为 JPEG'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('hover thumbnail reveals remove button and it removes',
@@ -371,7 +439,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(Image), findsOneWidget, reason: 'strip 只剩气泡图');
-    expect(find.text('图片需模型支持视觉输入，单张不超过 4 MB，最多 4 张'), findsNothing);
+    expect(find.text('图片需模型支持视觉输入，最多 4 张；超 4 MB 自动转 JPEG 压缩'), findsNothing);
     await gesture.removePointer();
   });
 
@@ -388,7 +456,7 @@ void main() {
 
     expect(find.text('看这张'), findsOneWidget, reason: '失败时文本还回输入框');
     expect(find.byType(Image), findsNWidgets(2), reason: '附件也还回 strip');
-    expect(find.text('图片需模型支持视觉输入，单张不超过 4 MB，最多 4 张'), findsOneWidget);
+    expect(find.text('图片需模型支持视觉输入，最多 4 张；超 4 MB 自动转 JPEG 压缩'), findsOneWidget);
 
     // 冲刷失败提示框的 2.4s 驻留定时器与滑出动画,避免遗留 Timer。
     await tester.pump(const Duration(seconds: 3));

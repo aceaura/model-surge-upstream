@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
+import '../attachments/image_compressor.dart';
 import '../attachments/image_source.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -210,23 +211,37 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   /// 前端先拦一道超限（与服务端 validateImages 同规则），
-  /// 避免把注定失败的请求发出去。
-  void _addPending(List<PendingImage> imgs) {
+  /// 避免把注定失败的请求发出去。单张超 4 MB 自动转 JPEG 压缩后入队
+  /// （2026-12-01 用户定），解不开码或压不进才拒；张数上限不放宽。
+  Future<void> _addPending(List<PendingImage> imgs) async {
     if (imgs.isEmpty) return;
-    final room = maxPendingImages - _pending.length;
     final accepted = <PendingImage>[];
     var rejected = 0;
+    var compressed = 0;
     for (final img in imgs) {
       if (img.bytes.isEmpty ||
-          img.bytes.length > maxImageBytes ||
-          accepted.length >= room) {
+          _pending.length + accepted.length >= maxPendingImages) {
         rejected++;
         continue;
       }
-      accepted.add(img);
+      var use = img;
+      if (img.bytes.length > maxImageBytes) {
+        final squeezed = await compressOversize(img);
+        if (squeezed == null) {
+          rejected++;
+          continue;
+        }
+        use = squeezed;
+        compressed++;
+      }
+      accepted.add(use);
     }
+    if (!mounted) return;
     if (accepted.isNotEmpty) {
       setState(() => _pending = [..._pending, ...accepted]);
+    }
+    if (compressed > 0) {
+      TopToast.show(context, '已自动压缩 $compressed 张超限图片为 JPEG');
     }
     if (rejected > 0) {
       showError(context,
@@ -877,7 +892,7 @@ class _ChatPageState extends State<ChatPage> {
                     Icon(Icons.info_outline_rounded, size: 12, color: t.faint),
                     const SizedBox(width: 4),
                     Text(
-                      '图片需模型支持视觉输入，单张不超过 4 MB，最多 $maxPendingImages 张',
+                      '图片需模型支持视觉输入，最多 $maxPendingImages 张；超 4 MB 自动转 JPEG 压缩',
                       style: TextStyle(fontSize: 11, color: t.faint),
                     ),
                   ],
