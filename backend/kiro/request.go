@@ -1160,9 +1160,8 @@ func trimPayloadToLimit(payload object) {
 	}
 	state := obj(payload["conversationState"])
 	history := list(state["history"])
-	if len(history) == 0 {
-		return
-	}
+	// 无历史不提前返回:单轮带大图/大工具结果同样超限,内容级与图像级
+	// 降载不依赖历史存在(2026-12-01 修首条带图请求硬拒 HTTP 0)。
 	// _strip_empty_tool_uses: 空 toolUses 是 Kiro 怪癖,先删再量。
 	for _, entry := range history {
 		if assistant := obj(obj(entry)["assistantResponseMessage"]); assistant != nil {
@@ -1171,13 +1170,25 @@ func trimPayloadToLimit(payload object) {
 			}
 		}
 	}
-	state["history"] = history
+	if len(history) > 0 {
+		state["history"] = history
+	}
 	// 内容级截断优先于弹历史:丢内容不丢轮次,会话结构保全。
 	for _, slot := range trimSlotsOf(payload) {
 		if payloadSize(payload) <= maxPayloadBytes {
 			break
 		}
 		slot.set(trimTextHead(slot.get()))
+	}
+	// 图像级降载先于弹历史:base64 图是超限主因且弹历史弹不掉当前轮
+	// 的图,先缩像素重编码 JPEG(见 images.go),保轮次保文字。
+	for _, slot := range imageSlotsOf(payload) {
+		if payloadSize(payload) <= maxPayloadBytes {
+			break
+		}
+		if nb64, ok := shrinkImageB64(slot.get(), payloadSize(payload)); ok {
+			slot.set(nb64)
+		}
 	}
 	for len(history) > 2 && payloadSize(payload) > maxPayloadBytes {
 		history = history[2:]

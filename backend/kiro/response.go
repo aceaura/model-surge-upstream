@@ -1109,6 +1109,8 @@ func recoveryDirective(payload object, options requestOptions, v *toolViolation)
 	uim["content"] = str(uim["content"]) +
 		"\n\n[Tool Policy Recovery] Your previous response violated the tool policy (" +
 		v.msg + "). Retry THIS response now. " + strings.TrimSpace(options.policyDirective)
+	// 恢复指令可能把贴着上限的负载再顶超:重跑降载(含图像级)再编码。
+	trimPayloadToLimit(payload)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
