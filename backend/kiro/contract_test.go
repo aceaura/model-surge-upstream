@@ -254,6 +254,10 @@ func TestNativeEffortSchemas(t *testing.T) {
 		fake         string
 	}{
 		{"opus exact", "claude-opus-5", object{"output_config": object{"effort": "xhigh"}}, "output_config", "xhigh", false, ""},
+		{"opus 5.5 native", "claude-opus-5.5", object{"output_config": object{"effort": "max"}}, "output_config", "max", false, ""},
+		{"sonnet 5.5 native", "claude-sonnet-5.5", object{"reasoning_effort": "low"}, "output_config", "low", false, ""},
+		{"haiku 5.5 native", "claude-haiku-5.5", object{"reasoning_effort": "medium"}, "output_config", "medium", false, ""},
+		{"opus 5.5 none omitted", "claude-opus-5.5", object{"thinking": object{"type": "disabled"}}, "", "", false, ""},
 		{"sonnet clamp", "claude-sonnet-4-6", object{"reasoning_effort": "xhigh"}, "output_config", "high", false, ""},
 		{"opus max", "claude-opus-4.8", object{"reasoning_effort": "max"}, "output_config", "max", false, ""},
 		{"gpt none", "gpt-5.6-sol", object{"thinking": object{"type": "disabled"}}, "reasoning", "none", false, ""},

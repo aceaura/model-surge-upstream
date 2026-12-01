@@ -2322,7 +2322,11 @@ func effortFields(cfg thinkingConfig, thinking object, model string) (object, er
 	path := ""
 	allowed := []string{"low", "medium", "high", "xhigh", "max"}
 	switch model {
-	case "claude-opus-5", "claude-sonnet-5", "claude-opus-4.8":
+	case "claude-opus-5", "claude-sonnet-5", "claude-opus-4.8",
+		// 5.5 族目录新增(2026-12-01 upstream-models 实测在架),KiroaaS 快照
+		// 未收(刻意超前);沿用 opus-5 的 output_config 五档口径,真实上游
+		// 逐型号实测通过。
+		"claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5":
 		path = "output_config"
 	case "claude-sonnet-4.6":
 		path = "output_config"
