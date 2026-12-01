@@ -5,7 +5,7 @@ import 'feedback.dart';
 import 'page_entrance.dart';
 
 /// 面包屑一级:onTap 为空即当前级(粗体墨字,不可点);非空时可点,
-/// 跳到对应层级(语义同返回钮——放弃修改离开,不二次确认)。
+/// 跳到对应层级(语义同返回钮;有未保存修改时由表单统一确认)。
 class CrumbLevel {
   const CrumbLevel(this.label, {this.onTap});
 
@@ -37,7 +37,7 @@ class FormPage extends StatelessWidget {
   /// 白卡内的表单主体。
   final Widget child;
 
-  /// 返回钮与取消钮共用:放弃修改离开。
+  /// 返回钮与取消钮共用:由表单检查未保存修改后决定是否离开。
   final VoidCallback onCancel;
 
   final VoidCallback? onSubmit;

@@ -8,6 +8,7 @@ import '../ui/form_page.dart';
 import '../ui/json_field.dart';
 import '../ui/provider_avatar.dart';
 import '../ui/styled_dropdown.dart';
+import '../ui/unsaved_changes.dart';
 import '../ui/upstream_model_picker.dart';
 
 /// 模型创建与编辑整页表单(CC Switch 式:页内内联替换列表,不推根路由,
@@ -126,6 +127,10 @@ class _ModelFormState extends State<ModelForm> {
   bool _defaultsValid = true;
   bool _overridesValid = true;
   bool _busy = false;
+  bool _dirty = false;
+  UnsavedChangesController? _unsavedChanges;
+
+  void _markDirty() => _dirty = true;
 
   bool get _isEdit => widget.editing != null;
 
@@ -135,10 +140,20 @@ class _ModelFormState extends State<ModelForm> {
     _protocol = _source?.protocol ?? _protocols.firstOrNull;
     _effortFormat = _upstreamInit(_source?.effortFormat ?? '');
     _effortIn = _entryInit(_source?.effortIn ?? '');
+    for (final c in [_id, _nativeModel, _defaults, _overrides]) {
+      c.addListener(_markDirty);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _unsavedChanges ??= UnsavedChangesScope.maybeOf(context)?..register(_leave);
   }
 
   @override
   void dispose() {
+    _unsavedChanges?.unregister(_leave);
     _id.dispose();
     _nativeModel.dispose();
     _defaults.dispose();
@@ -169,6 +184,7 @@ class _ModelFormState extends State<ModelForm> {
   void _onAccountChanged(String? name) {
     if (name == null) return;
     setState(() {
+      _markDirty();
       _account = name;
       // 新账号可能不支持原协议，重置到其首个可用协议。
       if (!_protocols.contains(_protocol)) {
@@ -230,6 +246,7 @@ class _ModelFormState extends State<ModelForm> {
         );
       }
       if (!mounted) return;
+      _dirty = false;
       widget.onDone(true);
     } catch (e) {
       if (!mounted) return;
@@ -241,12 +258,30 @@ class _ModelFormState extends State<ModelForm> {
 
   bool get _canSubmit => _defaultsValid && _overridesValid;
 
+  // 返回/取消/侧边栏共用:true=允许离开。保存失败或取消弹窗都留在原表单。
+  Future<bool> _leave() async {
+    if (_busy) return false;
+    if (!_dirty) {
+      widget.onDone(false);
+      return true;
+    }
+    final save = await showUnsavedChangesDialog(context);
+    if (!mounted || save == null) return false;
+    if (!save) {
+      _dirty = false;
+      widget.onDone(false);
+      return true;
+    }
+    await _submit();
+    return !_dirty;
+  }
+
   @override
   Widget build(BuildContext context) {
     // 面包屑两级:模型(回列表) / 当前动作(末级带完整标识区分账号)。
     return FormPage(
       breadcrumbs: [
-        CrumbLevel('模型', onTap: () => widget.onDone(false)),
+        CrumbLevel('模型', onTap: _leave),
         CrumbLevel(
           _isEdit
               ? '编辑 ${widget.editing!.id}'
@@ -256,7 +291,7 @@ class _ModelFormState extends State<ModelForm> {
         ),
       ],
       avatar: ProviderAvatar(providerId: _avatarProvider, size: 56),
-      onCancel: () => widget.onDone(false),
+      onCancel: _leave,
       onSubmit: _submit,
       submitEnabled: _canSubmit,
       submitLabel: _isEdit ? '保存' : '创建',
@@ -323,7 +358,10 @@ class _ModelFormState extends State<ModelForm> {
                 value: _protocol,
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 options: _protocols,
-                onChanged: (v) => setState(() => _protocol = v),
+                onChanged: (v) => setState(() {
+                  _markDirty();
+                  _protocol = v;
+                }),
                 validator: (v) => v == null ? '请选择协议' : null,
               ),
             ),
@@ -578,6 +616,7 @@ class _ModelFormState extends State<ModelForm> {
         decoration: const InputDecoration(border: OutlineInputBorder()),
         options: _upstreamFormats,
         onChanged: (v) => setState(() {
+          _markDirty();
           _effortFormat = v ?? _upstreamFormats.first;
           _coerceRows();
         }),
@@ -607,7 +646,10 @@ class _ModelFormState extends State<ModelForm> {
                       key: const ValueKey('model-effort-enabled'),
                       value: _effortEnabled,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onChanged: (v) => setState(() => _effortEnabled = v),
+                      onChanged: (v) => setState(() {
+                        _markDirty();
+                        _effortEnabled = v;
+                      }),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -633,6 +675,7 @@ class _ModelFormState extends State<ModelForm> {
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 options: _entryFormats,
                 onChanged: (v) => setState(() {
+                  _markDirty();
                   _effortIn = v ?? _entryFormats.first;
                   _coerceRows();
                 }),
@@ -654,7 +697,10 @@ class _ModelFormState extends State<ModelForm> {
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 options: _effortOffs,
                 labelOf: _offLabel,
-                onChanged: (v) => setState(() => _effortOff = v ?? ''),
+                onChanged: (v) => setState(() {
+                  _markDirty();
+                  _effortOff = v ?? '';
+                }),
               ),
             ),
             const SizedBox(height: 18),
@@ -736,8 +782,10 @@ class _ModelFormState extends State<ModelForm> {
                                     decoration: const InputDecoration(
                                       hintText: '阈值（tokens）',
                                     ),
-                                    onChanged: (v) =>
-                                        setState(() => rows[i].name = v),
+                                    onChanged: (v) => setState(() {
+                                      _markDirty();
+                                      rows[i].name = v;
+                                    }),
                                   )
                                 : StyledDropdownFormField(
                                     key: ValueKey('model-effort-name-$i'),
@@ -745,8 +793,10 @@ class _ModelFormState extends State<ModelForm> {
                                         ? _options(inVocab, '').firstOrNull
                                         : rows[i].name,
                                     options: _options(inVocab, rows[i].name),
-                                    onChanged: (v) =>
-                                        setState(() => rows[i].name = v ?? ''),
+                                    onChanged: (v) => setState(() {
+                                      _markDirty();
+                                      rows[i].name = v ?? '';
+                                    }),
                                   ),
                           ),
                           const SizedBox(width: 4),
@@ -761,8 +811,10 @@ class _ModelFormState extends State<ModelForm> {
                                     decoration: const InputDecoration(
                                       hintText: '数字或 none',
                                     ),
-                                    onChanged: (v) =>
-                                        setState(() => rows[i].value = v),
+                                    onChanged: (v) => setState(() {
+                                      _markDirty();
+                                      rows[i].value = v;
+                                    }),
                                   )
                                 : StyledDropdownFormField(
                                     key: ValueKey('model-effort-value-$i'),
@@ -770,16 +822,20 @@ class _ModelFormState extends State<ModelForm> {
                                         ? _options(outVocab, '').firstOrNull
                                         : rows[i].value,
                                     options: _options(outVocab, rows[i].value),
-                                    onChanged: (v) =>
-                                        setState(() => rows[i].value = v ?? ''),
+                                    onChanged: (v) => setState(() {
+                                      _markDirty();
+                                      rows[i].value = v ?? '';
+                                    }),
                                   ),
                           ),
                           IconButton(
                             key: ValueKey('model-effort-del-$i'),
                             tooltip: '删除',
                             icon: const Icon(Icons.remove_circle_outline),
-                            onPressed: () =>
-                                setState(() => _effortRows.removeAt(i)),
+                            onPressed: () => setState(() {
+                              _markDirty();
+                              _effortRows.removeAt(i);
+                            }),
                           ),
                         ],
                       ),
@@ -788,8 +844,10 @@ class _ModelFormState extends State<ModelForm> {
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       key: const ValueKey('model-effort-add'),
-                      onPressed: () =>
-                          setState(() => _effortRows.add(_newRow())),
+                      onPressed: () => setState(() {
+                        _markDirty();
+                        _effortRows.add(_newRow());
+                      }),
                       icon: const Icon(Icons.add, size: 16),
                       label: const Text('添加映射'),
                     ),
@@ -864,7 +922,10 @@ class _ModelFormState extends State<ModelForm> {
               decoration: const InputDecoration(border: OutlineInputBorder()),
               onChanged: (v) {
                 if (v == null) return;
-                setState(() => _retryMaxAttempts = int.parse(v));
+                setState(() {
+                  _markDirty();
+                  _retryMaxAttempts = int.parse(v);
+                });
               },
             ),
           ),
@@ -919,14 +980,20 @@ class _ModelFormState extends State<ModelForm> {
                         }
                         return null;
                       },
-                      onChanged: (v) => setState(() => _stripRows[i].path = v),
+                      onChanged: (v) => setState(() {
+                        _markDirty();
+                        _stripRows[i].path = v;
+                      }),
                     ),
                   ),
                   IconButton(
                     key: ValueKey('model-strip-del-$i'),
                     tooltip: '删除',
                     icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: () => setState(() => _stripRows.removeAt(i)),
+                    onPressed: () => setState(() {
+                      _markDirty();
+                      _stripRows.removeAt(i);
+                    }),
                   ),
                 ],
               ),
@@ -935,7 +1002,10 @@ class _ModelFormState extends State<ModelForm> {
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
               key: const ValueKey('model-strip-add'),
-              onPressed: () => setState(() => _stripRows.add(_StripRow())),
+              onPressed: () => setState(() {
+                _markDirty();
+                _stripRows.add(_StripRow());
+              }),
               icon: const Icon(Icons.add, size: 16),
               label: const Text('添加路径'),
             ),

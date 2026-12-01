@@ -1294,4 +1294,126 @@ void main() {
       '4',
     );
   });
+
+  UpstreamModel unsavedModel() => UpstreamModel.fromJson(const {
+    'id': 'kimi-1/unsaved',
+    'account': 'kimi-1',
+    'native_model': 'old-native',
+    'protocol': 'anthropic',
+    'defaults': <String, dynamic>{},
+    'overrides': <String, dynamic>{},
+    'enabled': true,
+  });
+
+  testWidgets('未保存修改:无修改取消直接离开,有修改先弹窗', (tester) async {
+    final results = <bool>[];
+    await pumpForm(tester, editing: unsavedModel());
+    // pumpForm 默认 onDone 为空,这里另起宿主收集结果,避免复用旧 State。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ModelForm(
+          client: stubClient(),
+          accounts: accounts,
+          providers: providers,
+          initialAccount: 'kimi-1',
+          onDone: results.add,
+          editing: unsavedModel(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(results, [false]);
+    expect(find.text('有未保存的修改'), findsNothing);
+  });
+
+  testWidgets('未保存修改:取消离开留下,放弃修改才以 false 收尾', (tester) async {
+    final results = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ModelForm(
+          client: stubClient(),
+          accounts: accounts,
+          providers: providers,
+          initialAccount: 'kimi-1',
+          onDone: results.add,
+          editing: unsavedModel(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('model-native')),
+      'changed-native',
+    );
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('有未保存的修改'), findsOneWidget);
+    expect(results, isEmpty);
+
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(TextButton, '取消'),
+    ));
+    await tester.pumpAndSettle();
+    expect(results, isEmpty);
+    expect(find.byType(ModelForm), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '放弃修改'));
+    await tester.pumpAndSettle();
+    expect(results, [false]);
+  });
+
+  testWidgets('未保存修改:弹窗保存走真实 PUT,成功后以 true 收尾', (tester) async {
+    final results = <bool>[];
+    var puts = 0;
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        expect(request.method, 'PUT');
+        puts++;
+        return http.Response(
+          jsonEncode({'model': jsonDecode(utf8.decode(request.bodyBytes))}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ModelForm(
+          client: client,
+          accounts: accounts,
+          providers: providers,
+          initialAccount: 'kimi-1',
+          onDone: results.add,
+          editing: unsavedModel(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('model-native')),
+      'changed-native',
+    );
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, '保存'),
+    ));
+    await tester.pumpAndSettle();
+    expect(puts, 1);
+    expect(results, [true]);
+  });
 }

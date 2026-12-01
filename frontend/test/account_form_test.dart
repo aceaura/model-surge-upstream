@@ -2839,4 +2839,97 @@ void main() {
       reason: '只有 access token 不算网页登录态',
     );
   });
+
+  testWidgets('账号未保存修改:取消离开留下,放弃修改才收尾', (tester) async {
+    final results = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: AccountForm(
+          client: stubClient(),
+          providers: providers,
+          onDone: results.add,
+          editing: account,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('account-base-url')),
+      'https://changed.example.com',
+    );
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('有未保存的修改'), findsOneWidget);
+    expect(results, isEmpty);
+
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(TextButton, '取消'),
+    ));
+    await tester.pumpAndSettle();
+    expect(results, isEmpty);
+    expect(find.byType(AccountForm), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '放弃修改'));
+    await tester.pumpAndSettle();
+    expect(results, [false]);
+  });
+
+  testWidgets('账号未保存修改:弹窗保存走 PUT,成功后以 true 收尾', (tester) async {
+    final results = <bool>[];
+    var puts = 0;
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        expect(request.method, 'PUT');
+        puts++;
+        return http.Response(
+          jsonEncode({
+            'account': {
+              'name': 'ds-1',
+              'provider_id': 'deepseek.global.api.standard',
+              'credential': {
+                'kind': 'api_key',
+                'api_key': 'sk-d***efgh',
+              },
+              'base_url': 'https://changed.example.com',
+              'headers': <String, dynamic>{},
+              'enabled': false,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: AccountForm(
+          client: client,
+          providers: providers,
+          onDone: results.add,
+          editing: account,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('account-base-url')),
+      'https://changed.example.com',
+    );
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilledButton, '保存'),
+    ));
+    await tester.pumpAndSettle();
+    expect(puts, 1);
+    expect(results, [true]);
+  });
 }

@@ -12,6 +12,7 @@ import '../ui/form_page.dart';
 import '../ui/header_editor.dart';
 import '../ui/provider_avatar.dart';
 import '../ui/styled_dropdown.dart';
+import '../ui/unsaved_changes.dart';
 import '../ui/top_toast.dart';
 
 /// 本机用户目录(Windows 取 USERPROFILE,其余取 HOME)。
@@ -374,6 +375,13 @@ class _AccountFormState extends State<AccountForm> {
   bool _revealBailianAkId = false;
   bool _revealBailianAkSecret = false;
   bool _busy = false;
+  bool _dirty = false;
+  bool _suppressDirty = false;
+  UnsavedChangesController? _unsavedChanges;
+
+  void _markDirty() {
+    if (!_suppressDirty) _dirty = true;
+  }
 
   bool get _isEdit => _editing != null;
 
@@ -381,7 +389,38 @@ class _AccountFormState extends State<AccountForm> {
       _editing?.quotaSettings ?? widget.copyFrom?.quotaSettings;
 
   @override
+  void initState() {
+    super.initState();
+    for (final c in [
+      _name,
+      _apiKey,
+      _refreshToken,
+      _accountId,
+      _webRefreshToken,
+      _bailianAkId,
+      _bailianAkSecret,
+      _profileArn,
+      _authRegion,
+      _apiRegion,
+      _clientId,
+      _clientSecret,
+      _baseUrl,
+      _quotaInterval,
+      _quotaStopInterval,
+    ]) {
+      c.addListener(_markDirty);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _unsavedChanges ??= UnsavedChangesScope.maybeOf(context)?..register(_leave);
+  }
+
+  @override
   void dispose() {
+    _unsavedChanges?.unregister(_leave);
     _name.dispose();
     _apiKey.dispose();
     _refreshToken.dispose();
@@ -573,6 +612,7 @@ class _AccountFormState extends State<AccountForm> {
         );
       }
       if (!mounted) return;
+      _dirty = false;
       if (close) {
         widget.onDone(true);
       } else {
@@ -583,6 +623,7 @@ class _AccountFormState extends State<AccountForm> {
           _apiKey.clear();
           _bailianAkId.clear();
           _bailianAkSecret.clear();
+          _dirty = false;
         });
         TopToast.show(context, '额度认证已验证并保存，切页或重启后保留');
       }
@@ -625,6 +666,7 @@ class _AccountFormState extends State<AccountForm> {
     decoration: const InputDecoration(border: OutlineInputBorder()),
     options: _vendorOptions,
     onChanged: (v) => setState(() {
+      _markDirty();
       _vendor = v;
       _billing = null;
       _region = null;
@@ -641,6 +683,7 @@ class _AccountFormState extends State<AccountForm> {
     decoration: const InputDecoration(border: OutlineInputBorder()),
     options: _billingOptions,
     onChanged: (v) => setState(() {
+      _markDirty();
       _billing = v;
       _region = null;
       _plan = null;
@@ -656,6 +699,7 @@ class _AccountFormState extends State<AccountForm> {
     decoration: const InputDecoration(border: OutlineInputBorder()),
     options: _regionOptions,
     onChanged: (v) => setState(() {
+      _markDirty();
       _region = v;
       _plan = null;
       _resolveProvider();
@@ -676,6 +720,7 @@ class _AccountFormState extends State<AccountForm> {
       options: options,
       labelOf: planDisplayLabel,
       onChanged: (v) => setState(() {
+        _markDirty();
         _plan = v;
         _resolveProvider();
       }),
@@ -683,8 +728,22 @@ class _AccountFormState extends State<AccountForm> {
     );
   }
 
-  void _leave() {
-    if (!_busy) widget.onDone(_savedInPlace);
+  // 返回/取消/侧边栏共用:true=允许离开。保存失败或取消弹窗都留在原表单。
+  Future<bool> _leave() async {
+    if (_busy) return false;
+    if (!_dirty) {
+      widget.onDone(_savedInPlace);
+      return true;
+    }
+    final save = await showUnsavedChangesDialog(context);
+    if (!mounted || save == null) return false;
+    if (!save) {
+      _dirty = false;
+      widget.onDone(_savedInPlace);
+      return true;
+    }
+    await _submit();
+    return !_dirty;
   }
 
   @override
@@ -716,7 +775,13 @@ class _AccountFormState extends State<AccountForm> {
               children: [
                 _basicSection(),
                 const SizedBox(height: 26),
-                HeaderEditor(initial: _headers, onChanged: (h) => _headers = h),
+                HeaderEditor(
+                  initial: _headers,
+                  onChanged: (h) {
+                    _headers = h;
+                    _markDirty();
+                  },
+                ),
                 const SizedBox(height: 26),
                 _quotaSection(),
               ],
@@ -864,7 +929,9 @@ class _AccountFormState extends State<AccountForm> {
   void _hideApiKey() {
     setState(() {
       if (_revealedKey != null && _apiKey.text == _revealedKey) {
+        _suppressDirty = true;
         _apiKey.clear();
+        _suppressDirty = false;
         _revealedKey = null;
       }
       _revealKey = false;
@@ -886,7 +953,9 @@ class _AccountFormState extends State<AccountForm> {
       setState(() {
         final key = cred['api_key'] as String? ?? '';
         if (key.isNotEmpty) {
+          _suppressDirty = true;
           _apiKey.text = key;
+          _suppressDirty = false;
           _revealedKey = key;
         }
         _revealKey = true;
@@ -1483,7 +1552,10 @@ class _AccountFormState extends State<AccountForm> {
               Switch(
                 key: const ValueKey('quota-enabled'),
                 value: _quotaEnabled,
-                onChanged: (v) => setState(() => _quotaEnabled = v),
+                onChanged: (v) => setState(() {
+                  _quotaEnabled = v;
+                  _markDirty();
+                }),
               ),
               const SizedBox(width: 8),
               const Expanded(

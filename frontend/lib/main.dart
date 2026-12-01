@@ -14,6 +14,7 @@ import 'pages/usage_page.dart';
 import 'settings_store.dart';
 import 'theme.dart';
 import 'ui/page_entrance.dart';
+import 'ui/unsaved_changes.dart';
 
 /// 应用版本号(侧栏展示;发版时与 pubspec version 同步)。
 const kAppVersion = '1.0.0';
@@ -68,6 +69,7 @@ class _AdminShellState extends State<AdminShell> {
   Settings? _settings;
   ApiClient? _client;
   String _page = 'accounts';
+  final _unsavedChanges = UnsavedChangesController();
 
   /// 账号页点「模型」时下发给模型总览页的搜索词种子(账号名)。
   final _modelsSearchSeed = ValueNotifier<SearchSeed?>(null);
@@ -104,18 +106,26 @@ class _AdminShellState extends State<AdminShell> {
   }
 
   /// 错误面板里的「打开设置」:切到设置导航页,不再推路由。
-  void _openSettings() => setState(() => _page = 'settings');
+  Future<void> _openSettings() async {
+    if (!await _unsavedChanges.allowLeave() || !mounted) return;
+    setState(() => _page = 'settings');
+  }
 
-  void _onNav(String id) => setState(() => _page = id);
+  Future<void> _onNav(String id) async {
+    if (id == _page || !await _unsavedChanges.allowLeave() || !mounted) return;
+    setState(() => _page = id);
+  }
 
   /// 账号页点「模型」:切到模型总览页,并以账号名作为搜索词过滤。
-  void _openAccountModels(Account account) {
+  Future<void> _openAccountModels(Account account) async {
+    if (!await _unsavedChanges.allowLeave() || !mounted) return;
     _modelsSearchSeed.value = SearchSeed(account.name);
     setState(() => _page = 'models');
   }
 
   /// 模型页点「统计」:切到用量页,并以模型标识作为过滤器。
-  void _openModelUsage(UpstreamModel model) {
+  Future<void> _openModelUsage(UpstreamModel model) async {
+    if (!await _unsavedChanges.allowLeave() || !mounted) return;
     _usageModelSeed.value = SearchSeed(model.id);
     setState(() => _page = 'usage');
   }
@@ -226,7 +236,9 @@ class _AdminShellState extends State<AdminShell> {
         ? Colors.white
         : context.tokens.bg;
 
-    return Scaffold(
+    return UnsavedChangesScope(
+      controller: _unsavedChanges,
+      child: Scaffold(
       body: Row(
         children: [
           _sidebar(context.tokens, groups, cur.id, settings),
@@ -254,6 +266,7 @@ class _AdminShellState extends State<AdminShell> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
