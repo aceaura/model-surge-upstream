@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/aceaura/model-surge-upstream/backend/ringlog"
 )
 
 const maxResponseBytes = 32 << 20
@@ -424,6 +426,7 @@ type responseState struct {
 	echoSettled                   bool
 	stopReason                    string
 	stopSequence                  string
+	refusalLogged                 bool
 	thinkingSignature             string
 	emit                          func(string, object)
 }
@@ -836,6 +839,17 @@ func (s *responseState) accept(e wireEvent) error {
 			s.stopReason = "max_tokens"
 		}
 		s.stopSequence = str(d["stopSequence"])
+	}
+	// 上游拒答理由只随 stopDetails.refusal 下发,映射成 content_filter 后
+	// 客户端不可见;落 ringlog 保留排查线索(每响应至多一条)。
+	if refusal := obj(obj(d["stopDetails"])["refusal"]); refusal != nil && !s.refusalLogged {
+		explanation, category := str(refusal["explanation"]), str(refusal["category"])
+		if explanation != "" || category != "" {
+			s.refusalLogged = true
+			ringlog.Push(ringlog.LevelWarn, "kiro", fmt.Sprintf(
+				"upstream refusal model=%s protocol=%s category=%s explanation=%q",
+				s.options.model, s.options.protocol, category, explanation))
+		}
 	}
 	if truthy(d["followupPrompt"]) {
 		return nil

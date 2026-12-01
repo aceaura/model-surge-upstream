@@ -816,6 +816,54 @@ func TestNativeTimelineLogs(t *testing.T) {
 	}
 }
 
+// 上游拒答理由(stopDetails.refusal)须落 ringlog:重复帧只记一条,
+// 下游仍按 content_filter/refusal 映射,不因日志改变 wire 行为。
+func TestRefusalExplanationLogged(t *testing.T) {
+	explanation := "Your access to this model has been temporarily restricted due to excessive content refusals."
+	refusalFrame := frame("metadataEvent", object{
+		"stopReason": "CONTENT_FILTERED",
+		"stopDetails": object{"refusal": object{
+			"category":    "REASONING_EXTRACTION",
+			"explanation": explanation,
+		}},
+	})
+	wire := joinedFrames(refusalFrame, refusalFrame, endFrame())
+	for _, protocol := range []string{"anthropic", "openai"} {
+		t.Run(protocol, func(t *testing.T) {
+			seq := ringlog.LastSeq()
+			upstream := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(wire)), Request: r}, nil
+			})
+			r := clientRequest(tbOf(t), "http://unused", protocol, true)
+			resp, err := NewTransport(upstream).RoundTrip(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			var hits int
+			for _, entry := range ringlog.Since(seq) {
+				if entry.Source == "kiro" && entry.Level == ringlog.LevelWarn && strings.Contains(entry.Msg, "upstream refusal") {
+					hits++
+					if !strings.Contains(entry.Msg, "category=REASONING_EXTRACTION") || !strings.Contains(entry.Msg, explanation) {
+						t.Fatalf("entry missing reason: %s", entry.Msg)
+					}
+				}
+			}
+			if hits != 1 {
+				t.Fatalf("refusal log hits=%d, want 1", hits)
+			}
+			mapped := "content_filter"
+			if protocol == "anthropic" {
+				mapped = "refusal"
+			}
+			if !strings.Contains(string(body), mapped) {
+				t.Fatalf("downstream mapping lost %s: %s", mapped, body)
+			}
+		})
+	}
+}
+
 func TestFirstTokenTimeoutRetry(t *testing.T) {
 	stubTimeout(t, 50*time.Millisecond)
 	var calls atomic.Int32
