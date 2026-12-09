@@ -301,6 +301,112 @@ void main() {
     await _unmount(tester);
   });
 
+  testWidgets('选项启动拉取失败:随主数据重载自愈,账号与模型选项补齐',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var failOptions = true;
+    final mock = MockClient((req) async {
+      final path = req.url.path;
+      Object body = const {};
+      if (path.endsWith('/admin/accounts') || path.endsWith('/admin/models')) {
+        if (failOptions) {
+          return http.Response('{"error":"down"}', 500);
+        }
+        body = path.endsWith('/admin/accounts')
+            ? {'accounts': const [{'name': 'deepseek-1'}]}
+            : {'models': const [{'id': 'm-1'}]};
+      } else if (path.endsWith('/usage/trend')) {
+        body = {'granularity': 'hour', 'buckets': const []};
+      } else if (path.endsWith('/usage/logs')) {
+        body = {'logs': const [], 'total': 0};
+      }
+      return http.Response(jsonEncode(body), 200,
+          headers: {'content-type': 'application/json'});
+    });
+    await _pumpUsage(tester,
+        client: ApiClient(baseUrl: 'http://stub', adminKey: 'k', httpClient: mock));
+
+    // 启动时选项接口 500:账号与模型下拉都只剩「全部」。
+    await tester.tap(find.text('全部账号'));
+    await tester.pump();
+    expect(find.text('deepseek-1'), findsNothing);
+    await tester.tapAt(const Offset(20, 500));
+    await tester.pump();
+
+    // 后端恢复后,切区间触发主数据重载,选项随之自愈。
+    failOptions = false;
+    await tester.tap(find.text('当天'));
+    await tester.pump();
+    await tester.tap(find.text('近 7 天'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('全部账号'));
+    await tester.pump();
+    expect(find.text('deepseek-1'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 500));
+    await tester.pump();
+    await tester.tap(find.text('全部模型'));
+    await tester.pump();
+    expect(find.text('m-1'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 500));
+    await tester.pump();
+
+    await _unmount(tester);
+  });
+
+  testWidgets('active 沿重拉选项:切回页面后新增的账号与模型进入下拉',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var accounts = const <Map<String, Object>>[];
+    var models = const <Map<String, Object>>[];
+    final mock = MockClient((req) async {
+      final path = req.url.path;
+      Object body = const {};
+      if (path.endsWith('/admin/accounts')) {
+        body = {'accounts': accounts};
+      } else if (path.endsWith('/admin/models')) {
+        body = {'models': models};
+      } else if (path.endsWith('/usage/trend')) {
+        body = {'granularity': 'hour', 'buckets': const []};
+      } else if (path.endsWith('/usage/logs')) {
+        body = {'logs': const [], 'total': 0};
+      }
+      return http.Response(jsonEncode(body), 200,
+          headers: {'content-type': 'application/json'});
+    });
+    final client =
+        ApiClient(baseUrl: 'http://stub', adminKey: 'k', httpClient: mock);
+    Widget page(bool active) => MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(body: UsagePage(client: client, active: active)),
+        );
+    await tester.pumpWidget(page(false));
+    await tester.pumpAndSettle();
+
+    // 别处新增了账号与模型;切回本页(active false→true)后选项更新。
+    accounts = const [{'name': 'kimi-1'}];
+    models = const [{'id': 'k3-256k'}];
+    await tester.pumpWidget(page(true));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('全部账号'));
+    await tester.pump();
+    expect(find.text('kimi-1'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 500));
+    await tester.pump();
+    await tester.tap(find.text('全部模型'));
+    await tester.pump();
+    expect(find.text('k3-256k'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 500));
+    await tester.pump();
+
+    await _unmount(tester);
+  });
+
   testWidgets('趋势图鼠标悬停:显示最近时间桶的四项数据浮动面板,移出隐藏',
       (tester) async {
     final buckets = <Map<String, Object>>[

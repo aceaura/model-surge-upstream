@@ -207,6 +207,9 @@ class _AdminShellState extends State<AdminShell> {
           client: client,
           onOpenSettings: _openSettings,
           modelSeed: _usageModelSeed,
+          // IndexedStack 常驻:切回本页时重拉账号/模型过滤器选项,
+          // 否则启动时拉取失败留下的空选项与别处新增的账号都看不到。
+          active: _page == 'usage',
         ),
       ),
       _NavItem(

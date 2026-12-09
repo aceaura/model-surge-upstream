@@ -16,10 +16,17 @@ import 'all_models_page.dart' show SearchSeed;
 /// 真实消耗 = 净输入 + 输出 + 缓存创建 + 缓存命中。
 class UsagePage extends StatefulWidget {
   const UsagePage(
-      {super.key, required this.client, this.onOpenSettings, this.modelSeed});
+      {super.key,
+      required this.client,
+      this.onOpenSettings,
+      this.modelSeed,
+      this.active = false});
 
   final ApiClient client;
   final VoidCallback? onOpenSettings;
+
+  /// IndexedStack 常驻页的激活沿:切回本页时重拉过滤器选项。
+  final bool active;
 
   /// 外部下发的模型过滤种子(模型页「统计」按钮跳转时携带模型标识)。
   final ValueNotifier<SearchSeed?>? modelSeed;
@@ -83,6 +90,17 @@ class _UsagePageState extends State<UsagePage> {
     widget.modelSeed?.removeListener(_onModelSeed);
     _timer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(UsagePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 重新激活(false→true)时重拉选项:常驻页不重建,别的新增账号/模型
+    // 及启动时拉取失败的空选项都要靠这一沿补上。
+    if (!oldWidget.active && widget.active) {
+      _loadAccountOptions();
+      _loadModelOptions();
+    }
   }
 
   /// 种子到达:模型过滤器锁定为该模型并立即按之重载。
@@ -151,6 +169,10 @@ class _UsagePageState extends State<UsagePage> {
   }
 
   Future<void> _load({bool appendLogs = false}) async {
+    // 选项只在 initState 拉过一次,启动时后端未就绪等瞬时失败会留下
+    // 永久空选项(主数据有定时刷新能自愈,选项没有):随主数据加载重试。
+    if (_accountOptions.isEmpty) _loadAccountOptions();
+    if (_modelOptions.isEmpty) _loadModelOptions();
     setState(() {
       _busy = true;
       _error = null;
