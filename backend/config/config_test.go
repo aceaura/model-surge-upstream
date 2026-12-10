@@ -112,56 +112,19 @@ func TestLoadEgressDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.EgressTestURL != defaultEgressTestURL || cfg.MihomoBin != defaultMihomoBin || cfg.EgressDir != defaultEgressDir {
-		t.Errorf("unexpected egress paths: %+v", cfg)
-	}
-	if cfg.EgressControllerPort != 17889 || cfg.EgressPortMin != 17890 || cfg.EgressPortMax != 17999 {
-		t.Errorf("unexpected egress ports: %+v", cfg)
+	if cfg.EgressTestURL != defaultEgressTestURL {
+		t.Errorf("EgressTestURL = %q", cfg.EgressTestURL)
 	}
 }
 
 func TestLoadEgressOverrides(t *testing.T) {
 	env := fullEnv()
 	env["MSU_EGRESS_TEST_URL"] = " https://example.test/health "
-	env["MSU_MIHOMO_BIN"] = " /opt/mihomo "
-	env["MSU_EGRESS_DIR"] = " /srv/msu/egress "
-	env["MSU_EGRESS_CONTROLLER_PORT"] = "19090"
-	env["MSU_EGRESS_PORT_MIN"] = "19091"
-	env["MSU_EGRESS_PORT_MAX"] = "19100"
 	cfg, err := LoadFrom(envOf(env))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.EgressTestURL != "https://example.test/health" || cfg.MihomoBin != "/opt/mihomo" || cfg.EgressDir != "/srv/msu/egress" {
-		t.Errorf("unexpected overrides: %+v", cfg)
-	}
-	if cfg.EgressControllerPort != 19090 || cfg.EgressPortMin != 19091 || cfg.EgressPortMax != 19100 {
-		t.Errorf("unexpected port overrides: %+v", cfg)
-	}
-}
-
-func TestLoadInvalidEgressPorts(t *testing.T) {
-	for _, tc := range []struct{ key, value string }{
-		{"MSU_EGRESS_CONTROLLER_PORT", "0"},
-		{"MSU_EGRESS_CONTROLLER_PORT", "65536"},
-		{"MSU_EGRESS_PORT_MIN", "nope"},
-		{"MSU_EGRESS_PORT_MAX", "-1"},
-	} {
-		env := fullEnv()
-		env[tc.key] = tc.value
-		_, err := LoadFrom(envOf(env))
-		if err == nil || !strings.Contains(err.Error(), tc.key) {
-			t.Errorf("%s=%q: error %v should name key", tc.key, tc.value, err)
-		}
-	}
-}
-
-func TestLoadEgressPortRange(t *testing.T) {
-	env := fullEnv()
-	env["MSU_EGRESS_PORT_MIN"] = "18000"
-	env["MSU_EGRESS_PORT_MAX"] = "17999"
-	_, err := LoadFrom(envOf(env))
-	if err == nil || !strings.Contains(err.Error(), "MSU_EGRESS_PORT_MIN/MAX") {
-		t.Fatalf("expected range error, got %v", err)
+	if cfg.EgressTestURL != "https://example.test/health" {
+		t.Errorf("EgressTestURL = %q", cfg.EgressTestURL)
 	}
 }

@@ -1,7 +1,6 @@
 package egress
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -114,7 +113,7 @@ func TestPoolHTTPAuthenticationFailureIsRedacted(t *testing.T) {
 		resp.Body.Close()
 		t.Fatalf("407 unexpectedly returned as a response: %d", resp.StatusCode)
 	}
-	if !apperr.Is(err, apperr.UpstreamUnavailable) || !strings.Contains(err.Error(), "出口代理 auth") {
+	if !apperr.Is(err, apperr.EgressUnavailable) || !strings.Contains(err.Error(), "出口代理 auth") {
 		t.Fatalf("authentication error=%v", err)
 	}
 	if strings.Contains(err.Error(), "wrong-secret") {
@@ -159,7 +158,7 @@ func TestPoolSOCKS5AndSOCKS5HAuthentication(t *testing.T) {
 			if resp != nil {
 				resp.Body.Close()
 			}
-			if !apperr.Is(err, apperr.UpstreamUnavailable) || strings.Contains(fmt.Sprint(err), "wrong-secret") {
+			if !apperr.Is(err, apperr.EgressUnavailable) || strings.Contains(fmt.Sprint(err), "wrong-secret") {
 				t.Fatalf("wrong password error=%v", err)
 			}
 			if proxy.Count() != 1 || upstream.Count() != 1 {
@@ -169,14 +168,16 @@ func TestPoolSOCKS5AndSOCKS5HAuthentication(t *testing.T) {
 	}
 }
 
-func TestPoolGuardAndMissingProfileFailClosed(t *testing.T) {
+func TestPoolNetworkFailureAndMissingProfileFailClosed(t *testing.T) {
 	upstream := egresstest.NewUpstream(t, egresstest.UpstreamOptions{Body: "must-not-arrive"})
-	proxy := egresstest.NewHTTPProxy(t, egresstest.HTTPProxyOptions{})
-	profile := httpProfile("px-guard", "guarded", proxy.Addr(), "", "")
-	profile.Password = ""
-	pool := NewPool(mapLookup(profile), func(Profile) error {
-		return errors.New("核心离线")
-	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := listener.Addr().String()
+	_ = listener.Close()
+	profile := httpProfile("px-dead", "dead", deadAddr, "", "")
+	pool := NewPool(mapLookup(profile))
 	t.Cleanup(pool.Close)
 	rt, err := pool.RoundTripper(profile.ID)
 	if err != nil {
@@ -186,11 +187,11 @@ func TestPoolGuardAndMissingProfileFailClosed(t *testing.T) {
 	if resp != nil {
 		resp.Body.Close()
 	}
-	if !apperr.Is(err, apperr.EgressUnavailable) || !strings.Contains(fmt.Sprint(err), "guarded") {
-		t.Fatalf("guard error=%v", err)
+	if !apperr.Is(err, apperr.EgressUnavailable) || !strings.Contains(fmt.Sprint(err), "dead") {
+		t.Fatalf("network error=%v", err)
 	}
-	if proxy.Count() != 0 || upstream.Count() != 0 {
-		t.Fatalf("guard allowed network traffic: proxy=%d upstream=%d", proxy.Count(), upstream.Count())
+	if upstream.Count() != 0 {
+		t.Fatal("dead named egress fell back to direct upstream access")
 	}
 	if _, err := pool.RoundTripper("px-missing"); !apperr.Is(err, apperr.EgressUnavailable) {
 		t.Fatalf("missing profile error=%v", err)

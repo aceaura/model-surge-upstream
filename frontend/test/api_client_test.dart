@@ -116,6 +116,40 @@ void main() {
     },
   );
 
+  test('proxy import sends credentials and parses revealed endpoints', () async {
+    Uri? uri;
+    String? body;
+    final client = clientReturning(200, jsonEncode({
+      'egresses': [{
+        'id': 'remote-1',
+        'name': '东京节点',
+        'endpoint': {
+          'http_url': 'http://alice:secret@proxy.example:18080',
+          'socks5_url': 'socks5h://alice:secret@proxy.example:11080',
+        },
+      }],
+    }), inspect: (r) {
+      uri = r.url;
+      body = r.body;
+    });
+    final result = await client.importEgressProxies(
+      address: 'http://127.0.0.1:8190',
+      key: 'proxy-admin',
+    );
+    expect(uri!.path, '/admin/egress/proxy-import');
+    expect(jsonDecode(body!), {
+      'address': 'http://127.0.0.1:8190',
+      'key': 'proxy-admin',
+    });
+    expect(result.single.id, 'remote-1');
+    expect(result.single.endpoint.httpUrl, contains('18080'));
+    final selection = result.single.selection('socks5h')!;
+    expect(selection.host, 'proxy.example');
+    expect(selection.port, 11080);
+    expect(selection.username, 'alice');
+    expect(selection.password, 'secret');
+  });
+
   test('unauthorized maps to UnauthorizedException', () async {
     final client = clientReturning(401, '{"error":{"code":"unauthorized"}}');
     expect(client.listAccounts(), throwsA(isA<UnauthorizedException>()));
@@ -479,22 +513,6 @@ void main() {
     expect(draftBody['fallback_id'], 'px_1');
     expect(draftBody['draft'], isA<Map<String, dynamic>>());
 
-    requests.clear();
-    final nodes = await client.listEgressNodes(
-      'sub/a',
-      q: '香港 + 01',
-      type: 'Shadowsocks',
-    );
-    expect(requests.single.url.pathSegments, [
-      'admin',
-      'egress',
-      'subscriptions',
-      'sub/a',
-      'nodes',
-    ]);
-    expect(requests.single.url.queryParameters['q'], '香港 + 01');
-    expect(requests.single.url.queryParameters['type'], 'Shadowsocks');
-    expect(nodes.single.name, '香港 01');
   });
 
   test('egress delete conflict parses refs as InUseException', () async {
@@ -525,15 +543,15 @@ void main() {
       'enabled': true,
       'proxy_id': 'px_1',
       'egress': {
-        'name': '香港 01',
-        'kind': 'subscription',
-        'summary': '主订阅 · 香港 01',
-        'status': 'node_missing',
+        'name': '香港固定',
+        'kind': 'fixed',
+        'summary': 'socks5h://127.0.0.1:1080',
+        'status': 'test_failed',
       },
     });
     expect(account.proxyId, 'px_1');
-    expect(account.egress!.summary, '主订阅 · 香港 01');
-    expect(account.egress!.status, 'node_missing');
+    expect(account.egress!.summary, 'socks5h://127.0.0.1:1080');
+    expect(account.egress!.status, 'test_failed');
     expect(account.toJson()['proxy_id'], 'px_1');
     expect(account.toJson().containsKey('password'), isFalse);
     expect(account.toJson().containsKey('url'), isFalse);

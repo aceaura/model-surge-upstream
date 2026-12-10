@@ -184,8 +184,7 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("GET /admin/usage/models", h.usageModels)
 	admin.HandleFunc("GET /admin/usage/accounts", h.usageAccounts)
 	admin.HandleFunc("GET /admin/usage/logs", h.usageLogs)
-	// 上游出口与订阅均由管理密钥保护；视图不含密码、完整订阅 URL 或节点凭据。
-	admin.HandleFunc("GET /admin/egress/status", h.getEgressStatus)
+	// 固定出口与 ModelSurge Proxy 导入均由管理密钥保护；常规视图不含密码。
 	admin.HandleFunc("GET /admin/egress/proxies", h.listEgressProfiles)
 	admin.HandleFunc("POST /admin/egress/proxies", h.createEgressProfile)
 	admin.HandleFunc("GET /admin/egress/proxies/{id}", h.getEgressProfile)
@@ -193,14 +192,7 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("DELETE /admin/egress/proxies/{id}", h.deleteEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxies/{id}/test", h.testEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxy-test", h.testEgressDraft)
-	admin.HandleFunc("GET /admin/egress/subscriptions", h.listEgressSubscriptions)
-	admin.HandleFunc("POST /admin/egress/subscriptions", h.createEgressSubscription)
-	admin.HandleFunc("GET /admin/egress/subscriptions/{id}", h.getEgressSubscription)
-	admin.HandleFunc("PUT /admin/egress/subscriptions/{id}", h.updateEgressSubscription)
-	admin.HandleFunc("DELETE /admin/egress/subscriptions/{id}", h.deleteEgressSubscription)
-	admin.HandleFunc("POST /admin/egress/subscriptions/{id}/refresh", h.refreshEgressSubscription)
-	admin.HandleFunc("GET /admin/egress/subscriptions/{id}/nodes", h.listEgressNodes)
-	admin.HandleFunc("POST /admin/egress/subscriptions/{id}/delay", h.delayEgressNodes)
+	admin.HandleFunc("POST /admin/egress/proxy-import", h.importEgressProxy)
 	mux.Handle("/admin/", requireKey(d.AdminKey, admin))
 
 	return mux

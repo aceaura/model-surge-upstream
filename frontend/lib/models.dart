@@ -338,22 +338,17 @@ class ProxyTestResult {
       );
 }
 
-/// 命名出口代理的管理面视图；永远没有 password 字段。
+/// 命名固定出口代理的管理面视图；永远没有 password 字段。
 class ProxyProfile {
   const ProxyProfile({
     required this.id,
     required this.name,
-    required this.kind,
+    this.kind = 'fixed',
     this.scheme = '',
     this.host = '',
     this.port = 0,
     this.username = '',
     this.hasPassword = false,
-    this.subscriptionId = '',
-    this.subscriptionName = '',
-    this.nodeName = '',
-    this.nodeType = '',
-    this.listenPort = 0,
     this.summary = '',
     this.status = 'untested',
     this.accountCount = 0,
@@ -368,21 +363,12 @@ class ProxyProfile {
   final int port;
   final String username;
   final bool hasPassword;
-  final String subscriptionId;
-  final String subscriptionName;
-  final String nodeName;
-  final String nodeType;
-  final int listenPort;
   final String summary;
   final String status;
   final int accountCount;
   final ProxyTestResult? lastTest;
 
   bool get isFixed => kind == 'fixed';
-  bool get unavailable =>
-      status == 'node_missing' ||
-      status == 'core_unavailable' ||
-      status == 'subscription_missing';
 
   factory ProxyProfile.fromJson(Map<String, dynamic> json) => ProxyProfile(
     id: json['id'] as String? ?? '',
@@ -393,11 +379,6 @@ class ProxyProfile {
     port: (json['port'] as num?)?.toInt() ?? 0,
     username: json['username'] as String? ?? '',
     hasPassword: json['has_password'] as bool? ?? false,
-    subscriptionId: json['subscription_id'] as String? ?? '',
-    subscriptionName: json['subscription_name'] as String? ?? '',
-    nodeName: json['node_name'] as String? ?? '',
-    nodeType: json['node_type'] as String? ?? json['type'] as String? ?? '',
-    listenPort: (json['listen_port'] as num?)?.toInt() ?? 0,
     summary: json['summary'] as String? ?? '',
     status: json['status'] as String? ?? 'untested',
     accountCount: (json['account_count'] as num?)?.toInt() ?? 0,
@@ -407,145 +388,95 @@ class ProxyProfile {
   );
 }
 
-class ProxySubscription {
-  const ProxySubscription({
+/// ModelSurge Proxy 的 revealed mixed endpoint，仅在导入流程中使用。
+class ProxyImportEndpoint {
+  const ProxyImportEndpoint({this.httpUrl = '', this.socks5Url = ''});
+
+  final String httpUrl;
+  final String socks5Url;
+
+  factory ProxyImportEndpoint.fromJson(Map<String, dynamic>? json) =>
+      ProxyImportEndpoint(
+        httpUrl: json?['http_url'] as String? ?? '',
+        socks5Url: json?['socks5_url'] as String? ?? '',
+      );
+}
+
+class ImportedProxyEgress {
+  const ImportedProxyEgress({
     required this.id,
     required this.name,
-    this.hasUrl = false,
-    this.urlHost = '',
-    this.autoUpdate = true,
-    this.intervalMinutes = 1440,
-    this.nodeCount = 0,
-    this.updatedOkAt,
-    this.lastError = '',
-    this.lastErrorAt,
+    required this.endpoint,
+    this.subscriptionName = '',
+    this.nodeName = '',
+    this.nodeType = '',
+    this.status = '',
   });
 
   final String id;
   final String name;
-  final bool hasUrl;
-  final String urlHost;
-  final bool autoUpdate;
-  final int intervalMinutes;
-  final int nodeCount;
-  final DateTime? updatedOkAt;
-  final String lastError;
-  final DateTime? lastErrorAt;
+  final String subscriptionName;
+  final String nodeName;
+  final String nodeType;
+  final String status;
+  final ProxyImportEndpoint endpoint;
 
-  factory ProxySubscription.fromJson(Map<String, dynamic> json) =>
-      ProxySubscription(
-        id: json['id'] as String? ?? '',
-        name: json['name'] as String? ?? '',
-        hasUrl: json['has_url'] as bool? ?? false,
-        urlHost: json['url_host'] as String? ?? '',
-        autoUpdate: json['auto_update'] as bool? ?? true,
-        intervalMinutes:
-            (json['interval_minutes'] as num?)?.toInt() ?? 1440,
-        nodeCount: (json['node_count'] as num?)?.toInt() ?? 0,
-        updatedOkAt: DateTime.tryParse(json['updated_ok_at'] as String? ?? ''),
-        lastError: json['last_error'] as String? ?? '',
-        lastErrorAt: DateTime.tryParse(json['last_error_at'] as String? ?? ''),
-      );
+  factory ImportedProxyEgress.fromJson(
+    Map<String, dynamic> json,
+    Map<String, dynamic> endpoints,
+  ) {
+    final endpointJson = json['endpoint'] is Map<String, dynamic>
+        ? json['endpoint'] as Map<String, dynamic>
+        : endpoints[json['id']] as Map<String, dynamic>?;
+    return ImportedProxyEgress(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      subscriptionName: json['subscription_name'] as String? ?? '',
+      nodeName: json['node_name'] as String? ?? '',
+      nodeType: json['node_type'] as String? ?? '',
+      status: json['status'] as String? ?? '',
+      endpoint: ProxyImportEndpoint.fromJson(endpointJson),
+    );
+  }
+
+  ProxyImportSelection? selection(String scheme) {
+    final raw = scheme == 'http' ? endpoint.httpUrl : endpoint.socks5Url;
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || uri.host.isEmpty || !uri.hasPort) return null;
+    final userinfo = uri.userInfo;
+    final separator = userinfo.indexOf(':');
+    return ProxyImportSelection(
+      name: name,
+      scheme: scheme,
+      host: uri.host,
+      port: uri.port,
+      username: separator < 0
+          ? Uri.decodeComponent(userinfo)
+          : Uri.decodeComponent(userinfo.substring(0, separator)),
+      password: separator < 0
+          ? ''
+          : Uri.decodeComponent(userinfo.substring(separator + 1)),
+    );
+  }
 }
 
-class EgressStatus {
-  const EgressStatus({
-    required this.state,
-    this.version = '',
-    this.lastError = '',
-    this.startedAt,
-  });
-
-  final String state;
-  final String version;
-  final String lastError;
-  final DateTime? startedAt;
-
-  factory EgressStatus.fromJson(Map<String, dynamic> json) => EgressStatus(
-    state: json['state'] as String? ?? 'disabled',
-    version: json['version'] as String? ?? '',
-    lastError: json['last_error'] as String? ?? '',
-    startedAt: DateTime.tryParse(json['started_at'] as String? ?? ''),
-  );
-}
-
-class SubscriptionNode {
-  const SubscriptionNode({
+class ProxyImportSelection {
+  const ProxyImportSelection({
     required this.name,
-    required this.type,
-    this.latencyMs,
-    this.added = false,
-    this.addedProfileId = '',
-    this.addedProfileName = '',
-    this.timedOut = false,
-    this.error = '',
+    required this.scheme,
+    required this.host,
+    required this.port,
+    this.username = '',
+    this.password = '',
   });
 
   final String name;
-  final String type;
-  final int? latencyMs;
-  final bool added;
-  final String addedProfileId;
-  final String addedProfileName;
-  final bool timedOut;
-  final String error;
-
-  SubscriptionNode copyWith({
-    int? latencyMs,
-    bool clearLatency = false,
-    bool? added,
-    String? addedProfileId,
-    String? addedProfileName,
-    bool? timedOut,
-    String? error,
-  }) => SubscriptionNode(
-    name: name,
-    type: type,
-    latencyMs: clearLatency ? null : latencyMs ?? this.latencyMs,
-    added: added ?? this.added,
-    addedProfileId: addedProfileId ?? this.addedProfileId,
-    addedProfileName: addedProfileName ?? this.addedProfileName,
-    timedOut: timedOut ?? this.timedOut,
-    error: error ?? this.error,
-  );
-
-  factory SubscriptionNode.fromJson(Map<String, dynamic> json) =>
-      SubscriptionNode(
-        name: json['name'] as String? ?? '',
-        type: json['type'] as String? ?? json['node_type'] as String? ?? '',
-        latencyMs: (json['latency_ms'] as num?)?.toInt(),
-        added:
-            json['added'] as bool? ??
-            json['saved'] as bool? ??
-            (json['proxy_id'] as String? ?? '').isNotEmpty,
-        addedProfileId:
-            json['proxy_id'] as String? ?? json['profile_id'] as String? ?? '',
-        addedProfileName:
-            json['proxy_name'] as String? ??
-            json['profile_name'] as String? ??
-            '',
-        timedOut: json['timeout'] as bool? ?? json['timed_out'] as bool? ?? false,
-        error: json['error'] as String? ?? '',
-      );
-}
-
-class SubscriptionDelayResult {
-  const SubscriptionDelayResult({
-    this.latencyMs,
-    this.timedOut = false,
-    this.error = '',
-  });
-
-  final int? latencyMs;
-  final bool timedOut;
-  final String error;
-
-  factory SubscriptionDelayResult.fromJson(Map<String, dynamic> json) =>
-      SubscriptionDelayResult(
-        latencyMs: (json['latency_ms'] as num?)?.toInt(),
-        timedOut: json['timeout'] as bool? ?? json['timed_out'] as bool? ?? false,
-        error: json['error'] as String? ?? '',
-      );
+  final String scheme;
+  final String host;
+  final int port;
+  final String username;
+  final String password;
 }
 
 class UpstreamModelOption {

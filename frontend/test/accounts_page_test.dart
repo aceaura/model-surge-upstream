@@ -118,7 +118,7 @@ Future<List<Map<String, dynamic>>> pumpTogglePage(
 }
 
 void main() {
-  for (final status in ['ready', 'node_missing']) {
+  for (final status in ['ready', 'test_failed']) {
     testWidgets('账号行展示 $status 出口摘要与状态色', (tester) async {
       await pumpPage(tester, const {}, account: {
         'name': 'ds-1',

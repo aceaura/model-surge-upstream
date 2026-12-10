@@ -1,206 +1,119 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:msu_admin/pages/egress_proxies_page.dart';
 import 'package:msu_admin/theme.dart';
 
 import 'egress_test_support.dart';
 
 void main() {
-  testWidgets('出口代理列表渲染类型、摘要、状态、引用数与长名称省略', (tester) async {
-    const longName = '这是一个用于验证出口代理列表在窄空间中保持单行省略的超长节点名称';
-    final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies') {
-        return egressJson({
-          'proxies': [
-            egressProfileJson(
-              lastTest: const {'ok': true, 'latency_ms': 152},
-              accountCount: 2,
-            ),
-            egressProfileJson(
-              id: 'px_2',
-              name: longName,
-              kind: 'subscription',
-              status: 'node_missing',
-            ),
-          ],
-        });
-      }
-      return egressJson({'subscriptions': [egressSubscriptionJson()]});
-    });
-    await pumpEgress(
-      tester,
-      EgressProxiesPage(client: client, onOpenSettings: () {}),
-    );
-
-    expect(find.text('办公专线'), findsOneWidget);
-    expect(find.text('固定代理'), findsOneWidget);
-    expect(find.text('订阅节点'), findsOneWidget);
-    expect(find.text('152 ms'), findsOneWidget);
-    expect(find.text('节点失效'), findsOneWidget);
-    expect(find.text('引用账号 2 个'), findsOneWidget);
-    final name = tester.widget<Text>(find.text(longName));
-    expect(name.maxLines, 1);
-    expect(name.overflow, TextOverflow.ellipsis);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('空态提供两个添加入口，无订阅时引导前往订阅页', (tester) async {
-    var openedSubscriptions = false;
-    final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies') {
-        return egressJson({'proxies': []});
-      }
-      return egressJson({'subscriptions': []});
-    });
+  testWidgets('列表加载失败展示可达性错误和设置入口', (tester) async {
+    var opened = false;
     await pumpEgress(
       tester,
       EgressProxiesPage(
-        client: client,
-        onOpenSettings: () {},
-        onOpenSubscriptions: () => openedSubscriptions = true,
+        client: egressClient((request) async {
+          throw http.ClientException('connection refused');
+        }),
+        onOpenSettings: () => opened = true,
       ),
     );
-    expect(find.text('从订阅添加'), findsNWidgets(2));
-    expect(find.text('添加手动代理'), findsNWidgets(2));
-
-    await tester.tap(find.text('从订阅添加').first);
-    await tester.pumpAndSettle();
-    expect(find.text('先添加代理订阅'), findsOneWidget);
-    await tester.tap(find.text('前往代理订阅'));
-    await tester.pumpAndSettle();
-    expect(openedSubscriptions, isTrue);
-  });
-
-  testWidgets('加载失败在 active 沿自动重拉并恢复列表', (tester) async {
-    var proxyLoads = 0;
-    final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies') {
-        proxyLoads++;
-        if (proxyLoads == 1) {
-          return egressJson({
-            'error': {'code': 'unknown', 'message': '后端尚未就绪'},
-          }, 500);
-        }
-        return egressJson({'proxies': [egressProfileJson()]});
-      }
-      return egressJson({'subscriptions': []});
-    });
-    Widget page(bool active) => EgressProxiesPage(
-      client: client,
-      onOpenSettings: () {},
-      active: active,
-    );
-    await pumpEgress(tester, page(false));
     expect(find.text('请求失败'), findsOneWidget);
-
-    await tester.pumpWidget(
-      MaterialApp(theme: buildAppTheme(), home: Scaffold(body: page(true))),
-    );
-    await tester.pumpAndSettle();
-    expect(proxyLoads, 2);
-    expect(find.text('办公专线'), findsOneWidget);
-    expect(find.text('请求失败'), findsNothing);
+    expect(find.textContaining('无法连接服务'), findsOneWidget);
+    await tester.tap(find.text('打开设置'));
+    expect(opened, isTrue);
   });
 
-  testWidgets('已有列表后 active 刷新失败显示错误且可重试恢复', (tester) async {
-    var proxyLoads = 0;
+  testWidgets('固定代理列表不请求或展示订阅与节点', (tester) async {
+    final paths = <String>[];
     final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies') {
-        proxyLoads++;
-        if (proxyLoads == 2) {
-          return egressJson({
-            'error': {'code': 'unknown', 'message': '刷新失败'},
-          }, 500);
-        }
-        return egressJson({'proxies': [egressProfileJson()]});
-      }
-      return egressJson({'subscriptions': []});
+      paths.add(request.url.path);
+      return egressJson({
+        'proxies': [
+          fixedProfile(
+            name: '香港固定',
+            lastTest: {'ok': true, 'latency_ms': 42},
+            accountCount: 2,
+          ),
+        ],
+      });
     });
-    Widget page(bool active) => EgressProxiesPage(
-      client: client,
-      onOpenSettings: () {},
-      active: active,
+    await pumpEgress(
+      tester,
+      EgressProxiesPage(client: client, onOpenSettings: () {}),
     );
-    await pumpEgress(tester, page(true));
-    expect(find.text('办公专线'), findsOneWidget);
-
-    await tester.pumpWidget(
-      MaterialApp(theme: buildAppTheme(), home: Scaffold(body: page(false))),
-    );
-    await tester.pumpWidget(
-      MaterialApp(theme: buildAppTheme(), home: Scaffold(body: page(true))),
-    );
-    await tester.pumpAndSettle();
-    expect(proxyLoads, 2);
-    expect(find.text('请求失败'), findsOneWidget);
-    expect(find.text('办公专线'), findsNothing);
-
-    await tester.tap(find.text('重试'));
-    await tester.pumpAndSettle();
-    expect(find.text('办公专线'), findsOneWidget);
-    expect(find.text('请求失败'), findsNothing);
+    expect(paths, ['/admin/egress/proxies']);
+    expect(find.text('香港固定'), findsOneWidget);
+    expect(find.text('固定代理'), findsOneWidget);
+    expect(find.text('42 ms'), findsOneWidget);
+    expect(find.text('引用账号 2 个'), findsOneWidget);
+    expect(find.text('代理订阅'), findsNothing);
+    expect(find.textContaining('节点'), findsNothing);
+    expect(find.textContaining('Mihomo'), findsNothing);
   });
 
-  testWidgets('删除被引用代理显示账号 refs 且不删除', (tester) async {
-    var deleteCalls = 0;
+  testWidgets('删除被引用代理展示服务端账号引用', (tester) async {
     final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies' &&
-          request.method == 'GET') {
-        return egressJson({
-          'proxies': [egressProfileJson(accountCount: 2)],
-        });
-      }
-      if (request.url.path == '/admin/egress/subscriptions') {
-        return egressJson({'subscriptions': []});
-      }
       if (request.method == 'DELETE') {
-        deleteCalls++;
         return egressJson({
           'error': {
             'code': 'in_use',
-            'message': '出口代理仍被账号引用',
-            'refs': ['kimi-1', '团队备用'],
+            'message': '出口代理仍被 1 个账号引用',
+            'refs': ['deepseek-a'],
           },
         }, 409);
       }
-      return egressJson(const {});
+      return egressJson({'proxies': [fixedProfile(accountCount: 1)]});
     });
     await pumpEgress(
       tester,
       EgressProxiesPage(client: client, onOpenSettings: () {}),
     );
-    await tester.tap(find.byKey(const ValueKey('egress-delete-px_1')));
+    await tester.tap(find.byKey(const ValueKey('egress-delete-fixed-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
-
-    expect(deleteCalls, 1);
-    expect(find.text('无法删除 办公专线'), findsOneWidget);
-    expect(find.text('• kimi-1'), findsOneWidget);
-    expect(find.text('• 团队备用'), findsOneWidget);
-    expect(find.text('办公专线'), findsOneWidget);
+    expect(find.text('无法删除 香港固定'), findsOneWidget);
+    expect(find.text('• deepseek-a'), findsOneWidget);
   });
 
-  testWidgets('行内测试调用保存代理测试接口并刷新结果', (tester) async {
-    var testCalls = 0;
+  testWidgets('重新激活页面会重新加载固定代理', (tester) async {
+    var loads = 0;
     final client = egressClient((request) async {
-      if (request.url.path == '/admin/egress/proxies/px_1/test') {
-        testCalls++;
-        return egressJson({'ok': true, 'latency_ms': 88, 'error': ''});
-      }
-      if (request.url.path == '/admin/egress/proxies') {
-        return egressJson({'proxies': [egressProfileJson()]});
-      }
-      return egressJson({'subscriptions': []});
+      loads++;
+      return egressJson({'proxies': const []});
+    });
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Widget page(bool active) => MaterialApp(
+      theme: buildAppTheme(),
+      home: EgressProxiesPage(
+        client: client,
+        active: active,
+        onOpenSettings: () {},
+      ),
+    );
+    await tester.pumpWidget(page(false));
+    await tester.pumpAndSettle();
+    expect(loads, 1);
+    await tester.pumpWidget(page(true));
+    await tester.pumpAndSettle();
+    expect(loads, 2);
+  });
+
+  testWidgets('添加入口打开固定代理表单并提供 Proxy 导入', (tester) async {
+    final client = egressClient((request) async {
+      return egressJson({'proxies': const []});
     });
     await pumpEgress(
       tester,
       EgressProxiesPage(client: client, onOpenSettings: () {}),
     );
-    await tester.tap(find.byKey(const ValueKey('egress-test-px_1')));
+    await tester.tap(find.text('添加固定代理').first);
     await tester.pumpAndSettle();
-    expect(testCalls, 1);
-    expect(find.textContaining('连接成功 · 88 ms'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(const ValueKey('egress-proxy-name')), findsOneWidget);
+    expect(find.byKey(const ValueKey('egress-proxy-import')), findsOneWidget);
+    expect(find.text('从订阅添加'), findsNothing);
   });
 }

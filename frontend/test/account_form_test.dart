@@ -264,14 +264,15 @@ const fixedEgress = <String, dynamic>{
   'summary': 'http://127.0.0.1:17890',
   'status': 'ready',
 };
-const missingNodeEgress = <String, dynamic>{
-  'id': 'px_missing',
-  'name': '香港线',
-  'kind': 'subscription',
-  'subscription_id': 'sub_1',
-  'node_name': '香港 01',
-  'summary': '月度订阅 / 香港 01',
-  'status': 'node_missing',
+const failedFixedEgress = <String, dynamic>{
+  'id': 'px_failed',
+  'name': '香港固定',
+  'kind': 'fixed',
+  'scheme': 'socks5h',
+  'host': '127.0.0.1',
+  'port': 1080,
+  'summary': 'socks5h://127.0.0.1:1080',
+  'status': 'test_failed',
 };
 
 /// 表单已是整页路由组件,直接作为 home pump。
@@ -1768,19 +1769,19 @@ void main() {
     expect(find.text('代理不存在（px_fixed）'), findsNothing);
   });
 
-  testWidgets('egress missing node stays selected with a red warning', (tester) async {
-    final initial = Account.fromJson({...account.toJson(), 'proxy_id': 'px_missing'});
+  testWidgets('failed fixed egress stays selected with a red warning', (tester) async {
+    final initial = Account.fromJson({...account.toJson(), 'proxy_id': 'px_failed'});
     await pumpForm(
       tester,
-      client: egressClient([missingNodeEgress]),
+      client: egressClient([failedFixedEgress]),
       editing: initial,
     );
 
     await tester.ensureVisible(find.byKey(const ValueKey('account-egress-proxy')));
     await tester.pumpAndSettle();
-    expect(find.text('香港线（订阅节点）'), findsOneWidget);
+    expect(find.text('香港固定（SOCKS5H）'), findsOneWidget);
     final warning = tester.widget<Text>(
-      find.text('订阅节点 · 月度订阅 / 香港 01'),
+      find.text('固定代理 · socks5h://127.0.0.1:1080'),
     );
     expect(warning.style?.color, tester.element(find.byType(AccountForm)).tokens.danger);
     expect(find.text('当前配置失效时将报错，不会自动直连'), findsOneWidget);

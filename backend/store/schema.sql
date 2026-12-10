@@ -10,44 +10,57 @@ CREATE TABLE IF NOT EXISTS accounts (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS proxy_subscriptions (
-    id               TEXT PRIMARY KEY,
-    name             TEXT        NOT NULL UNIQUE,
-    url              TEXT        NOT NULL,
-    auto_update      BOOLEAN     NOT NULL DEFAULT TRUE,
-    interval_minutes INTEGER     NOT NULL DEFAULT 1440 CHECK (interval_minutes BETWEEN 30 AND 10080),
-    node_count       INTEGER     NOT NULL DEFAULT 0,
-    updated_ok_at    TIMESTAMPTZ,
-    last_error       TEXT        NOT NULL DEFAULT '',
-    last_error_at    TIMESTAMPTZ,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
 CREATE TABLE IF NOT EXISTS proxy_profiles (
-    id              TEXT PRIMARY KEY,
-    name            TEXT        NOT NULL UNIQUE,
-    kind            TEXT        NOT NULL CHECK (kind IN ('fixed', 'subscription')),
-    scheme          TEXT        NOT NULL DEFAULT '',
-    host            TEXT        NOT NULL DEFAULT '',
-    port            INTEGER     NOT NULL DEFAULT 0,
-    username        TEXT        NOT NULL DEFAULT '',
-    password        TEXT        NOT NULL DEFAULT '',
-    subscription_id TEXT        REFERENCES proxy_subscriptions(id) ON DELETE RESTRICT,
-    node_name       TEXT        NOT NULL DEFAULT '',
-    listen_port     INTEGER     UNIQUE,
-    last_test       JSONB,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT proxy_profiles_kind_shape CHECK (
-        (kind = 'fixed' AND subscription_id IS NULL AND listen_port IS NULL
-            AND scheme IN ('http','https','socks5','socks5h') AND host <> '' AND port BETWEEN 1 AND 65535)
-     OR (kind = 'subscription' AND subscription_id IS NOT NULL AND node_name <> '' AND listen_port IS NOT NULL)
+    id         TEXT PRIMARY KEY,
+    name       TEXT        NOT NULL UNIQUE,
+    scheme     TEXT        NOT NULL,
+    host       TEXT        NOT NULL,
+    port       INTEGER     NOT NULL,
+    username   TEXT        NOT NULL DEFAULT '',
+    password   TEXT        NOT NULL DEFAULT '',
+    last_test  JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT proxy_profiles_fixed_shape CHECK (
+        scheme IN ('http','https','socks5','socks5h') AND host <> '' AND port BETWEEN 1 AND 65535
     )
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS proxy_profiles_sub_node_idx
-    ON proxy_profiles (subscription_id, node_name) WHERE kind = 'subscription';
+-- 内嵌 Mihomo 与订阅出口已移除。旧库必须先运行 cmd/egress-migrate，把订阅
+-- profile 原地改写为 fixed；不能在仍有订阅行时删列，否则账号绑定会失效。
+DO $$
+DECLARE
+    legacy_rows BOOLEAN := FALSE;
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema()
+                 AND table_name = 'proxy_profiles' AND column_name = 'kind') THEN
+        EXECUTE 'SELECT EXISTS (SELECT 1 FROM proxy_profiles WHERE kind = ''subscription'')'
+            INTO legacy_rows;
+        IF legacy_rows THEN
+            RAISE EXCEPTION 'legacy subscription egresses remain; run cmd/egress-migrate before starting the server';
+        END IF;
+    END IF;
+END $$;
+
+DROP INDEX IF EXISTS proxy_profiles_sub_node_idx;
+ALTER TABLE proxy_profiles DROP CONSTRAINT IF EXISTS proxy_profiles_kind_shape;
+ALTER TABLE proxy_profiles DROP COLUMN IF EXISTS subscription_id;
+ALTER TABLE proxy_profiles DROP COLUMN IF EXISTS node_name;
+ALTER TABLE proxy_profiles DROP COLUMN IF EXISTS listen_port;
+ALTER TABLE proxy_profiles DROP COLUMN IF EXISTS kind;
+DROP TABLE IF EXISTS proxy_subscriptions;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'proxy_profiles'::regclass
+                     AND conname = 'proxy_profiles_fixed_shape') THEN
+        ALTER TABLE proxy_profiles ADD CONSTRAINT proxy_profiles_fixed_shape CHECK (
+            scheme IN ('http','https','socks5','socks5h') AND host <> '' AND port BETWEEN 1 AND 65535
+        );
+    END IF;
+END $$;
 
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS proxy_id TEXT
     REFERENCES proxy_profiles(id) ON DELETE RESTRICT;

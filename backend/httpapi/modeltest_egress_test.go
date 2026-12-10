@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -106,11 +105,16 @@ func TestKiroModelAndAccountChecksUseBoundEgress(t *testing.T) {
 
 func TestKiroCheckKeepsEgressFailureReason(t *testing.T) {
 	upstream := egresstest.NewUpstream(t, egresstest.UpstreamOptions{Body: `{}`})
-	proxy := egresstest.NewHTTPProxy(t, egresstest.HTTPProxyOptions{})
-	profile := probeEgressProfile("px-kiro-down", "Kiro 故障出口", proxy.Addr())
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := listener.Addr().String()
+	_ = listener.Close()
+	profile := probeEgressProfile("px-kiro-down", "Kiro 故障出口", deadAddr)
 	pool := egress.NewPool(func(id string) (egress.Profile, bool) {
 		return profile, id == profile.ID
-	}, func(egress.Profile) error { return errors.New("核心离线") })
+	})
 	t.Cleanup(pool.Close)
 
 	f := newFixture(t)
@@ -134,11 +138,11 @@ func TestKiroCheckKeepsEgressFailureReason(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.OK || !strings.Contains(result.Error, "出口代理 Kiro 故障出口") || !strings.Contains(result.Error, "核心离线") {
+	if result.OK || !strings.Contains(result.Error, "出口代理 Kiro 故障出口") {
 		t.Fatalf("egress reason was lost: %+v", result)
 	}
-	if proxy.Count() != 0 || upstream.Count() != 0 {
-		t.Fatal("failed egress guard allowed network traffic")
+	if upstream.Count() != 0 {
+		t.Fatal("failed named egress allowed direct upstream traffic")
 	}
 }
 

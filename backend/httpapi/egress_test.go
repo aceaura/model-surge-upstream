@@ -20,7 +20,6 @@ func TestEgressAdminRequiresAuthentication(t *testing.T) {
 	manager := newEgressManagerStub()
 	server := NewServer(Deps{EgressCatalog: manager, AdminKey: adminKey})
 	tests := []struct{ method, path, body string }{
-		{http.MethodGet, "/admin/egress/status", ""},
 		{http.MethodGet, "/admin/egress/proxies", ""},
 		{http.MethodPost, "/admin/egress/proxies", `{}`},
 		{http.MethodGet, "/admin/egress/proxies/px-one", ""},
@@ -28,14 +27,7 @@ func TestEgressAdminRequiresAuthentication(t *testing.T) {
 		{http.MethodDelete, "/admin/egress/proxies/px-one", ""},
 		{http.MethodPost, "/admin/egress/proxies/px-one/test", ""},
 		{http.MethodPost, "/admin/egress/proxy-test", `{}`},
-		{http.MethodGet, "/admin/egress/subscriptions", ""},
-		{http.MethodPost, "/admin/egress/subscriptions", `{}`},
-		{http.MethodGet, "/admin/egress/subscriptions/sub-one", ""},
-		{http.MethodPut, "/admin/egress/subscriptions/sub-one", `{}`},
-		{http.MethodDelete, "/admin/egress/subscriptions/sub-one", ""},
-		{http.MethodPost, "/admin/egress/subscriptions/sub-one/refresh", ""},
-		{http.MethodGet, "/admin/egress/subscriptions/sub-one/nodes", ""},
-		{http.MethodPost, "/admin/egress/subscriptions/sub-one/delay", `{}`},
+		{http.MethodPost, "/admin/egress/proxy-import", `{}`},
 	}
 	for _, test := range tests {
 		rec := doEgressRequest(server, test.method, test.path, "", test.body)
@@ -118,17 +110,12 @@ func TestEgressFixedCRUDPasswordTriStateAndConflict(t *testing.T) {
 	}
 }
 
-func TestEgressStatusSavedTestAndDraftWithoutPersistence(t *testing.T) {
+func TestEgressSavedTestAndDraftWithoutPersistence(t *testing.T) {
 	manager := newEgressManagerStub()
 	manager.profiles["px-saved"] = egress.Profile{ID: "px-saved", Name: "saved", Kind: egress.KindFixed, Scheme: "http", Host: "proxy", Port: 8080}
 	manager.savedResult = egress.TestResult{At: time.Now().UTC(), OK: true, LatencyMS: 12}
 	server := NewServer(Deps{EgressCatalog: manager, AdminKey: adminKey})
 
-	status := doEgressRequest(server, http.MethodGet, "/admin/egress/status", adminKey, "")
-	var coreStatus egress.CoreStatus
-	if err := json.Unmarshal(status.Body.Bytes(), &coreStatus); err != nil || status.Code != http.StatusOK || coreStatus.State != egress.CoreDisabled {
-		t.Fatalf("status=%d body=%s err=%v", status.Code, status.Body.String(), err)
-	}
 	saved := doEgressRequest(server, http.MethodPost, "/admin/egress/proxies/px-saved/test", adminKey, "")
 	if saved.Code != http.StatusOK || manager.lastTestID != "px-saved" || !strings.Contains(saved.Body.String(), `"latency_ms":12`) {
 		t.Fatalf("saved test=%d %s id=%s", saved.Code, saved.Body.String(), manager.lastTestID)
@@ -288,7 +275,6 @@ type egressManagerStub struct {
 	profiles      map[string]egress.Profile
 	passwords     map[string]string
 	refs          map[string][]string
-	nodeTypes     map[string]string
 	createCalls   int
 	nextID        int
 	lastTestID    string
@@ -299,12 +285,8 @@ type egressManagerStub struct {
 
 func newEgressManagerStub() *egressManagerStub {
 	return &egressManagerStub{
-		profiles: map[string]egress.Profile{}, passwords: map[string]string{}, refs: map[string][]string{}, nodeTypes: map[string]string{},
+		profiles: map[string]egress.Profile{}, passwords: map[string]string{}, refs: map[string][]string{},
 	}
-}
-
-func (s *egressManagerStub) Status() egress.CoreStatus {
-	return egress.CoreStatus{State: egress.CoreDisabled}
 }
 
 func (s *egressManagerStub) Summary(id string) *EgressSummary {
@@ -409,151 +391,8 @@ func (s *egressManagerStub) view(profile egress.Profile) egress.ProfileView {
 	return egress.ProfileView{
 		ID: profile.ID, Name: profile.Name, Kind: profile.Kind, Scheme: profile.Scheme,
 		Host: profile.Host, Port: profile.Port, Username: profile.Username,
-		HasPassword: s.passwords[profile.ID] != "", Summary: profile.Summary(), NodeType: s.nodeTypes[profile.ID],
+		HasPassword: s.passwords[profile.ID] != "", Summary: profile.Summary(),
 		Status: egress.StatusUntested, AccountCount: len(s.refs[profile.ID]),
 		CreatedAt: profile.CreatedAt, UpdatedAt: profile.UpdatedAt,
-	}
-}
-
-type egressSubscriptionStub struct {
-	*egressManagerStub
-	subscriptions map[string]egress.Subscription
-	lastPatch     egress.SubscriptionPatch
-	delayNames    []string
-}
-
-func newEgressSubscriptionStub() *egressSubscriptionStub {
-	return &egressSubscriptionStub{egressManagerStub: newEgressManagerStub(), subscriptions: map[string]egress.Subscription{}}
-}
-
-func (s *egressSubscriptionStub) ListSubscriptions(context.Context) ([]egress.SubscriptionView, error) {
-	views := make([]egress.SubscriptionView, 0, len(s.subscriptions))
-	for _, subscription := range s.subscriptions {
-		views = append(views, subscription.View())
-	}
-	return views, nil
-}
-
-func (s *egressSubscriptionStub) GetSubscription(_ context.Context, id string) (egress.SubscriptionView, error) {
-	subscription, ok := s.subscriptions[id]
-	if !ok {
-		return egress.SubscriptionView{}, apperr.New(apperr.NotFound, "not found")
-	}
-	return subscription.View(), nil
-}
-
-func (s *egressSubscriptionStub) CreateSubscription(_ context.Context, subscription egress.Subscription) (egress.SubscriptionView, error) {
-	subscription.ID = "sub_api"
-	s.subscriptions[subscription.ID] = subscription
-	return subscription.View(), nil
-}
-
-func (s *egressSubscriptionStub) UpdateSubscription(_ context.Context, id string, patch egress.SubscriptionPatch) (egress.SubscriptionView, error) {
-	s.lastPatch = patch
-	subscription := s.subscriptions[id]
-	subscription.Name = patch.Name
-	if patch.URL != nil {
-		subscription.URL = *patch.URL
-	}
-	s.subscriptions[id] = subscription
-	return subscription.View(), nil
-}
-
-func (s *egressSubscriptionStub) RefreshSubscription(_ context.Context, id string) (egress.SubscriptionView, error) {
-	return s.GetSubscription(context.Background(), id)
-}
-
-func (s *egressSubscriptionStub) DeleteSubscription(_ context.Context, id string) error {
-	delete(s.subscriptions, id)
-	return nil
-}
-
-func (s *egressSubscriptionStub) CreateFromNode(_ context.Context, profile egress.Profile) (egress.ProfileView, error) {
-	if profile.NodeName == "duplicate" {
-		return egress.ProfileView{}, apperr.New(apperr.AlreadyExists, "节点已保存为代理 px_existing (existing)")
-	}
-	profile.ID = "px_node"
-	profile.Kind = egress.KindSubscription
-	s.profiles[profile.ID] = profile
-	return s.view(profile), nil
-}
-
-func (s *egressSubscriptionStub) UpdateNodeProfile(_ context.Context, id string, patch egress.NodeProfilePatch) (egress.ProfileView, error) {
-	profile := s.profiles[id]
-	profile.Name, profile.NodeName = patch.Name, patch.NodeName
-	s.profiles[id] = profile
-	return s.view(profile), nil
-}
-
-func (s *egressSubscriptionStub) Nodes(context.Context, string, string, string) ([]egress.NodeView, error) {
-	latency := 23
-	return []egress.NodeView{{Name: "香港 01", Type: "ss", LatencyMS: &latency, Added: true, ProfileID: "px_node"}}, nil
-}
-
-func (s *egressSubscriptionStub) Delay(_ context.Context, _ string, names []string) (map[string]egress.DelayResult, error) {
-	s.delayNames = append([]string(nil), names...)
-	latency := 31
-	return map[string]egress.DelayResult{"香港 01": {LatencyMS: &latency}}, nil
-}
-
-func TestEgressSubscriptionAPIUsesSafeViews(t *testing.T) {
-	manager := newEgressSubscriptionStub()
-	server := NewServer(Deps{EgressCatalog: manager, AdminKey: adminKey})
-	const secretURL = "https://subscriber.example/feed?token=subscription-secret"
-
-	created := doEgressRequest(server, http.MethodPost, "/admin/egress/subscriptions", adminKey,
-		`{"name":"airport","url":"`+secretURL+`","auto_update":true,"interval_minutes":1440}`)
-	if created.Code != http.StatusCreated || !strings.Contains(created.Body.String(), `"url_host":"subscriber.example"`) {
-		t.Fatalf("create subscription status=%d body=%s", created.Code, created.Body.String())
-	}
-	assertNoEgressSecret(t, created.Body.String(), secretURL, "subscription-secret")
-
-	listed := doEgressRequest(server, http.MethodGet, "/admin/egress/subscriptions", adminKey, "")
-	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), `"has_url":true`) {
-		t.Fatalf("list subscriptions status=%d body=%s", listed.Code, listed.Body.String())
-	}
-	assertNoEgressSecret(t, listed.Body.String(), secretURL, "subscription-secret")
-
-	updated := doEgressRequest(server, http.MethodPut, "/admin/egress/subscriptions/sub_api", adminKey,
-		`{"name":"renamed","auto_update":false,"interval_minutes":60}`)
-	if updated.Code != http.StatusOK || manager.lastPatch.URL != nil || manager.subscriptions["sub_api"].URL != secretURL {
-		t.Fatalf("update subscription status=%d body=%s patch=%+v", updated.Code, updated.Body.String(), manager.lastPatch)
-	}
-	refreshed := doEgressRequest(server, http.MethodPost, "/admin/egress/subscriptions/sub_api/refresh", adminKey, "")
-	if refreshed.Code != http.StatusOK {
-		t.Fatalf("refresh status=%d body=%s", refreshed.Code, refreshed.Body.String())
-	}
-
-	nodes := doEgressRequest(server, http.MethodGet, "/admin/egress/subscriptions/sub_api/nodes?q=%E9%A6%99%E6%B8%AF&type=ss", adminKey, "")
-	if nodes.Code != http.StatusOK || !strings.Contains(nodes.Body.String(), `"profile_id":"px_node"`) {
-		t.Fatalf("nodes status=%d body=%s", nodes.Code, nodes.Body.String())
-	}
-	assertNoEgressSecret(t, nodes.Body.String(), "server", "password", "cipher")
-
-	delays := doEgressRequest(server, http.MethodPost, "/admin/egress/subscriptions/sub_api/delay", adminKey, `{"names":["香港 01"]}`)
-	if delays.Code != http.StatusOK || !strings.Contains(delays.Body.String(), `"latency_ms":31`) || len(manager.delayNames) != 1 {
-		t.Fatalf("delay status=%d body=%s names=%v", delays.Code, delays.Body.String(), manager.delayNames)
-	}
-
-	manager.nodeTypes["px_node"] = "Shadowsocks"
-	proxy := doEgressRequest(server, http.MethodPost, "/admin/egress/proxies", adminKey,
-		`{"kind":"subscription","name":"hk","subscription_id":"sub_api","node_name":"香港 01"}`)
-	if proxy.Code != http.StatusCreated || manager.profiles["px_node"].SubscriptionID != "sub_api" || !strings.Contains(proxy.Body.String(), `"node_type":"Shadowsocks"`) {
-		t.Fatalf("create node proxy status=%d body=%s", proxy.Code, proxy.Body.String())
-	}
-	changed := doEgressRequest(server, http.MethodPut, "/admin/egress/proxies/px_node", adminKey,
-		`{"kind":"subscription","name":"hk2","subscription_id":"sub_api","node_name":"香港 02"}`)
-	if changed.Code != http.StatusOK || manager.profiles["px_node"].NodeName != "香港 02" {
-		t.Fatalf("update node proxy status=%d body=%s", changed.Code, changed.Body.String())
-	}
-	duplicate := doEgressRequest(server, http.MethodPost, "/admin/egress/proxies", adminKey,
-		`{"kind":"subscription","name":"duplicate","subscription_id":"sub_api","node_name":"duplicate"}`)
-	if duplicate.Code != http.StatusConflict || !strings.Contains(duplicate.Body.String(), "px_existing") {
-		t.Fatalf("duplicate status=%d body=%s", duplicate.Code, duplicate.Body.String())
-	}
-
-	deleted := doEgressRequest(server, http.MethodDelete, "/admin/egress/subscriptions/sub_api", adminKey, "")
-	if deleted.Code != http.StatusNoContent {
-		t.Fatalf("delete subscription status=%d body=%s", deleted.Code, deleted.Body.String())
 	}
 }

@@ -65,23 +65,12 @@ func run() error {
 
 	accounts := account.NewRepo(db.Pool(), c)
 	egressRepo := egress.NewRepo(db.Pool())
-	egressCore := egress.NewCore(egress.CoreConfig{
-		Bin: cfg.MihomoBin, Dir: cfg.EgressDir, ControllerPort: cfg.EgressControllerPort,
-		PortMin: cfg.EgressPortMin, PortMax: cfg.EgressPortMax,
-	})
-	go egressCore.Run(ctx)
-	defer egressCore.Stop()
 	egressPool := egress.NewPool(nil)
-	egressService, err := egress.NewService(ctx, egressRepo, egressPool, cfg.EgressTestURL, egressCore)
+	egressService, err := egress.NewService(ctx, egressRepo, egressPool, cfg.EgressTestURL)
 	if err != nil {
 		return fmt.Errorf("load egress profiles: %s", egress.RedactError(err))
 	}
 	defer egressPool.Close()
-	// 核心或订阅暂时不可用不阻断固定代理与直连；订阅账号由 guard 失败关闭。
-	if err := egressService.RestoreSubscriptions(ctx); err != nil {
-		log.Printf("egress: restore subscriptions: %s", egress.RedactError(err))
-	}
-	go egressService.RunSubscriptionSync(ctx)
 	models := model.NewRepo(db.Pool(), c, accountLookup(accounts))
 	// OAuth 登录态(ChatGPT 订阅)的 token 生命周期:解析面取活体 token,
 	// 转发面 401 时作废旧 token 触发续期。

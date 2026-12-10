@@ -15,13 +15,11 @@ class EgressProxiesPage extends StatefulWidget {
     super.key,
     required this.client,
     required this.onOpenSettings,
-    this.onOpenSubscriptions,
     this.active = false,
   });
 
   final ApiClient client;
   final VoidCallback onOpenSettings;
-  final VoidCallback? onOpenSubscriptions;
   final bool active;
 
   @override
@@ -29,8 +27,8 @@ class EgressProxiesPage extends StatefulWidget {
 }
 
 class _EgressProxiesPageState extends State<EgressProxiesPage> {
-  late Future<(List<ProxyProfile>, List<ProxySubscription>)> _future = _load();
-  (List<ProxyProfile>, List<ProxySubscription>)? _lastData;
+  late Future<List<ProxyProfile>> _future = _load();
+  List<ProxyProfile>? _lastData;
   final _testing = <String>{};
   EgressProxyForm? _form;
 
@@ -40,11 +38,7 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
     if (!oldWidget.active && widget.active) _reload();
   }
 
-  Future<(List<ProxyProfile>, List<ProxySubscription>)> _load() async {
-    final proxies = await widget.client.listEgressProxies();
-    final subscriptions = await widget.client.listEgressSubscriptions();
-    return (proxies, subscriptions);
-  }
+  Future<List<ProxyProfile>> _load() => widget.client.listEgressProxies();
 
   void _reload() {
     if (!mounted) return;
@@ -58,59 +52,16 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
     if (saved) _reload();
   }
 
-  void _addFixed() {
-    final subscriptions = _lastData?.$2 ?? const <ProxySubscription>[];
+  void _add() {
     setState(
-      () => _form = EgressProxyForm(
-        client: widget.client,
-        subscriptions: subscriptions,
-        onDone: _closeForm,
-      ),
-    );
-  }
-
-  Future<void> _addFromSubscription() async {
-    final subscriptions = _lastData?.$2 ?? const <ProxySubscription>[];
-    if (subscriptions.isEmpty) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('先添加代理订阅'),
-          content: const Text('从订阅添加代理前，需要先在“代理订阅”页添加并解析一个订阅。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('前往代理订阅'),
-            ),
-          ],
-        ),
-      );
-      if (go == true && mounted) widget.onOpenSubscriptions?.call();
-      return;
-    }
-    setState(
-      () => _form = EgressProxyForm(
-        client: widget.client,
-        subscriptions: subscriptions,
-        kind: 'subscription',
-        initialSubscriptionId: subscriptions.length == 1
-            ? subscriptions.single.id
-            : '',
-        onDone: _closeForm,
-      ),
+      () => _form = EgressProxyForm(client: widget.client, onDone: _closeForm),
     );
   }
 
   void _edit(ProxyProfile profile) {
-    final subscriptions = _lastData?.$2 ?? const <ProxySubscription>[];
     setState(
       () => _form = EgressProxyForm(
         client: widget.client,
-        subscriptions: subscriptions,
         editing: profile,
         onDone: _closeForm,
       ),
@@ -190,7 +141,7 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
   Widget build(BuildContext context) {
     final form = _form;
     if (form != null) return form;
-    return FutureBuilder<(List<ProxyProfile>, List<ProxySubscription>)>(
+    return FutureBuilder<List<ProxyProfile>>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.done &&
@@ -205,11 +156,10 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
             onOpenSettings: widget.onOpenSettings,
           );
         }
-        final data = _lastData;
-        if (data == null) {
+        final profiles = _lastData;
+        if (profiles == null) {
           return const Center(child: CircularProgressIndicator());
         }
-        final (profiles, _) = data;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -217,25 +167,18 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
               title: '出口代理',
               count: profiles.length,
               trailing: [
-                OutlinedButton.icon(
-                  key: const ValueKey('egress-add-subscription'),
-                  onPressed: _addFromSubscription,
-                  icon: const Icon(Icons.cloud_outlined, size: 16),
-                  label: const Text('从订阅添加'),
-                ),
-                const SizedBox(width: 8),
                 FilledButton.icon(
                   key: const ValueKey('egress-add-fixed'),
-                  onPressed: _addFixed,
+                  onPressed: _add,
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('添加手动代理'),
+                  label: const Text('添加固定代理'),
                 ),
               ],
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
               child: Text(
-                '为每个上游账号选择独立出口；出口失效时明确报错，不会自动直连',
+                '为每个上游账号选择独立固定出口；可手动填写或从 ModelSurge Proxy 导入，出口失效时不会自动直连',
                 style: TextStyle(fontSize: 12.5, color: context.tokens.faint),
               ),
             ),
@@ -263,25 +206,14 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
           Icon(Icons.alt_route_outlined, size: 38, color: context.tokens.faint),
           const SizedBox(height: 12),
           Text(
-            '还没有命名代理。可手工登记固定代理，或从订阅挑选节点。',
+            '还没有命名代理。可手工登记固定代理，或从 ModelSurge Proxy 导入。',
             style: TextStyle(color: context.tokens.faint),
           ),
           const SizedBox(height: 18),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _addFromSubscription,
-                icon: const Icon(Icons.cloud_outlined, size: 16),
-                label: const Text('从订阅添加'),
-              ),
-              FilledButton.icon(
-                onPressed: _addFixed,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('添加手动代理'),
-              ),
-            ],
+          FilledButton.icon(
+            onPressed: _add,
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('添加固定代理'),
           ),
         ],
       ),
@@ -299,14 +231,10 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: profile.isFixed ? t.bg : t.violet.withValues(alpha: .10),
+                color: t.bg,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(
-                profile.isFixed ? Icons.alt_route_outlined : Icons.cloud_outlined,
-                size: 19,
-                color: profile.isFixed ? t.dim : t.violet,
-              ),
+              child: Icon(Icons.alt_route_outlined, size: 19, color: t.dim),
             ),
             const SizedBox(width: 13),
             Expanded(
@@ -331,7 +259,7 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _kindChip(profile),
+                      _kindChip(),
                     ],
                   ),
                   const SizedBox(height: 5),
@@ -379,22 +307,18 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
     );
   }
 
-  Widget _kindChip(ProxyProfile profile) {
+  Widget _kindChip() {
     final t = context.tokens;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: profile.isFixed ? t.bg : t.violet.withValues(alpha: .10),
+        color: t.bg,
         borderRadius: BorderRadius.circular(7),
-        border: profile.isFixed ? Border.all(color: t.border) : null,
+        border: Border.all(color: t.border),
       ),
       child: Text(
-        profile.isFixed ? '固定代理' : '订阅节点',
-        style: TextStyle(
-          fontSize: 11,
-          color: profile.isFixed ? t.dim : t.violet,
-          fontWeight: FontWeight.w500,
-        ),
+        '固定代理',
+        style: TextStyle(fontSize: 11, color: t.dim, fontWeight: FontWeight.w500),
       ),
     );
   }
@@ -404,16 +328,7 @@ class _EgressProxiesPageState extends State<EgressProxiesPage> {
     final lastTest = profile.lastTest;
     late final String label;
     late final Color color;
-    if (profile.status == 'node_missing') {
-      label = '节点失效';
-      color = t.danger;
-    } else if (profile.status == 'core_unavailable') {
-      label = '核心不可用';
-      color = t.danger;
-    } else if (profile.status == 'subscription_missing') {
-      label = '订阅不存在';
-      color = t.danger;
-    } else if (profile.status == 'test_failed' || lastTest?.ok == false) {
+    if (profile.status == 'test_failed' || lastTest?.ok == false) {
       label = '测试失败';
       color = t.warnInk;
     } else if (lastTest?.ok == true) {

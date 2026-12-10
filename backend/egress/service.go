@@ -2,7 +2,6 @@ package egress
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,18 +28,6 @@ type ProfileStore interface {
 	ProfileRefs(context.Context, string) ([]string, error)
 	AccountCounts(context.Context) (map[string]int, error)
 	SaveTestResult(context.Context, string, TestResult) error
-	ListSubscriptions(context.Context) ([]Subscription, error)
-}
-
-// CoreState 是固定代理阶段需要的最小核心接口。订阅 CRUD 刻意不在此接口中，
-// 由后续订阅服务在真实核心装配后实现。
-type CoreState interface {
-	Status() CoreStatus
-	NodeState(subID, node string) error
-}
-
-type coreNodeTypes interface {
-	NodeType(subID, node string) string
 }
 
 // EgressSummary 是账号视图使用的无秘密出口摘要。
@@ -68,44 +55,27 @@ type FixedPatch struct {
 type Service struct {
 	repo    ProfileStore
 	pool    *Pool
-	core    CoreState
 	testURL string
 
 	writeMu sync.Mutex
 	mu      sync.RWMutex
 	byID    map[string]Profile
-	subs    map[string]Subscription
 }
 
-// NewService 在启动时加载全部代理与订阅名称。加载失败直接返回，服务不会以
-// 半份快照启动。core 可不传，此时核心状态为 disabled，订阅代理失败关闭。
-func NewService(ctx context.Context, repo ProfileStore, pool *Pool, testURL string, core ...CoreState) (*Service, error) {
+// NewService 在启动时加载全部固定代理。加载失败直接返回，服务不会以半份快照启动。
+func NewService(ctx context.Context, repo ProfileStore, pool *Pool, testURL string) (*Service, error) {
 	if pool == nil {
 		pool = NewPool(nil)
 	}
 	if strings.TrimSpace(testURL) == "" {
 		testURL = defaultEgressTestURL
 	}
-	s := &Service{
-		repo: repo, pool: pool, testURL: testURL,
-		byID: map[string]Profile{}, subs: map[string]Subscription{},
-	}
-	if len(core) > 0 {
-		s.core = core[0]
-	}
+	s := &Service{repo: repo, pool: pool, testURL: testURL, byID: map[string]Profile{}}
 	if err := s.load(ctx); err != nil {
 		return nil, err
 	}
-	pool.Configure(s.Profile, s.profileState)
+	pool.Configure(s.Profile)
 	return s, nil
-}
-
-// WithCore 连接真实核心状态；不实现或模拟任何订阅写操作。
-func (s *Service) WithCore(core CoreState) *Service {
-	s.mu.Lock()
-	s.core = core
-	s.mu.Unlock()
-	return s
 }
 
 // Pool 返回与该服务快照绑定的 Transport 池，供总装注入消费方。
@@ -119,28 +89,13 @@ func (s *Service) Profile(id string) (Profile, bool) {
 	return cloneProfile(profile), ok
 }
 
-// Status 未装配核心时稳定返回 disabled。
-func (s *Service) Status() CoreStatus {
-	s.mu.RLock()
-	core := s.core
-	s.mu.RUnlock()
-	if core == nil {
-		return CoreStatus{State: CoreDisabled}
-	}
-	return core.Status()
-}
-
 // Summary 实现账号管理面的出口目录能力。
 func (s *Service) Summary(id string) *EgressSummary {
-	s.mu.RLock()
-	profile, ok := s.byID[id]
-	subs := s.subs
-	core := s.core
-	s.mu.RUnlock()
+	profile, ok := s.Profile(id)
 	if !ok {
 		return nil
 	}
-	view := makeProfileView(profile, 0, subs, core)
+	view := makeProfileView(profile, 0)
 	return &EgressSummary{
 		ID: view.ID, Name: view.Name, Kind: string(view.Kind),
 		Summary: view.Summary, Status: string(view.Status),
@@ -168,7 +123,7 @@ func (s *Service) CreateFixed(ctx context.Context, profile Profile) (ProfileView
 	}
 	s.putProfile(created)
 	s.pool.Invalidate(created.ID)
-	return s.viewOf(created, 0), nil
+	return makeProfileView(created, 0), nil
 }
 
 // UpdateFixed 保留不可变字段，应用密码三态，并在有效配置变化后失效缓存。
@@ -180,11 +135,8 @@ func (s *Service) UpdateFixed(ctx context.Context, id string, patch FixedPatch) 
 	if !ok {
 		return ProfileView{}, apperr.New(apperr.NotFound, fmt.Sprintf("proxy profile %q not found", id))
 	}
-	if patch.Kind != "" && patch.Kind != existing.Kind {
+	if patch.Kind != "" && patch.Kind != KindFixed {
 		return ProfileView{}, apperr.New(apperr.InvalidRequest, "kind: 命名代理类型不可修改")
-	}
-	if existing.Kind != KindFixed {
-		return ProfileView{}, apperr.New(apperr.InvalidRequest, "kind: 当前服务仅支持编辑固定代理")
 	}
 	updated := existing
 	updated.Name = strings.TrimSpace(patch.Name)
@@ -208,24 +160,16 @@ func (s *Service) UpdateFixed(ctx context.Context, id string, patch FixedPatch) 
 	if err != nil {
 		return ProfileView{}, err
 	}
-	return s.viewOf(saved, counts[id]), nil
+	return makeProfileView(saved, counts[id]), nil
 }
 
-// DeleteProfile 在应用层返回结构化引用列表，数据库外键仍负责并发下的最终
-// 保护。订阅代理的删除需连同核心配置事务化，留待订阅服务实现。
+// DeleteProfile 在应用层返回结构化引用列表，数据库外键仍负责并发下的最终保护。
 func (s *Service) DeleteProfile(ctx context.Context, id string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	profile, ok := s.Profile(id)
-	if !ok {
+	if _, ok := s.Profile(id); !ok {
 		return apperr.New(apperr.NotFound, fmt.Sprintf("proxy profile %q not found", id))
-	}
-	if profile.Kind == KindSubscription {
-		return s.deleteSubscriptionProfile(ctx, profile)
-	}
-	if profile.Kind != KindFixed {
-		return apperr.New(apperr.InvalidRequest, "kind: 代理类型无效")
 	}
 	refs, err := s.repo.ProfileRefs(ctx, id)
 	if err != nil {
@@ -245,7 +189,7 @@ func (s *Service) DeleteProfile(ctx context.Context, id string) error {
 	return nil
 }
 
-// ListProfileViews 合并最新仓储列表、账号引用数、订阅名称与核心状态。
+// ListProfileViews 合并最新仓储列表与账号引用数。
 func (s *Service) ListProfileViews(ctx context.Context) ([]ProfileView, error) {
 	profiles, err := s.repo.ListProfiles(ctx)
 	if err != nil {
@@ -255,18 +199,11 @@ func (s *Service) ListProfileViews(ctx context.Context) ([]ProfileView, error) {
 	if err != nil {
 		return nil, err
 	}
-	subs, err := s.subscriptionSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.replaceSnapshot(profiles, subs)
+	s.replaceSnapshot(profiles)
 
-	s.mu.RLock()
-	core := s.core
-	s.mu.RUnlock()
 	views := make([]ProfileView, 0, len(profiles))
 	for _, profile := range profiles {
-		views = append(views, makeProfileView(profile, counts[profile.ID], subs, core))
+		views = append(views, makeProfileView(profile, counts[profile.ID]))
 	}
 	sort.SliceStable(views, func(i, j int) bool {
 		if views[i].Name == views[j].Name {
@@ -375,60 +312,15 @@ func failedTest(started time.Time, err error, password string) TestResult {
 	}
 }
 
-func (s *Service) profileState(profile Profile) error {
-	if profile.Kind == KindFixed {
-		return nil
-	}
-	if profile.Kind != KindSubscription {
-		return errors.New("代理类型无效")
-	}
-	s.mu.RLock()
-	core := s.core
-	_, subscriptionExists := s.subs[profile.SubscriptionID]
-	s.mu.RUnlock()
-	if !subscriptionExists {
-		return errors.New("订阅不存在")
-	}
-	if core == nil {
-		return errors.New("Mihomo 核心未接入")
-	}
-	return core.NodeState(profile.SubscriptionID, profile.NodeName)
-}
-
-func (s *Service) viewOf(profile Profile, accountCount int) ProfileView {
-	s.mu.RLock()
-	subs := s.subs
-	core := s.core
-	s.mu.RUnlock()
-	return makeProfileView(profile, accountCount, subs, core)
-}
-
-func makeProfileView(profile Profile, accountCount int, subs map[string]Subscription, core CoreState) ProfileView {
+func makeProfileView(profile Profile, accountCount int) ProfileView {
 	profile = cloneProfile(profile)
-	if subscription, ok := subs[profile.SubscriptionID]; ok {
-		profile.SubscriptionName = subscription.Name
-	}
-	_, subscriptionExists := subs[profile.SubscriptionID]
-	nodeExists := false
-	nodeType := ""
-	coreStatus := CoreStatus{State: CoreDisabled}
-	if core != nil {
-		coreStatus = core.Status()
-		if profile.Kind == KindSubscription && subscriptionExists {
-			nodeExists = core.NodeState(profile.SubscriptionID, profile.NodeName) == nil
-			if types, ok := core.(coreNodeTypes); ok {
-				nodeType = types.NodeType(profile.SubscriptionID, profile.NodeName)
-			}
-		}
-	}
+	profile.Kind = KindFixed
 	return ProfileView{
-		ID: profile.ID, Name: profile.Name, Kind: profile.Kind,
+		ID: profile.ID, Name: profile.Name, Kind: KindFixed,
 		Scheme: profile.Scheme, Host: profile.Host, Port: profile.Port,
 		Username: profile.Username, HasPassword: profile.Password != "",
-		SubscriptionID: profile.SubscriptionID, SubscriptionName: profile.SubscriptionName,
-		NodeName: profile.NodeName, NodeType: nodeType, Summary: profile.Summary(),
-		Status:       profile.Status(coreStatus, subscriptionExists, nodeExists),
-		AccountCount: accountCount, LastTest: cloneTestResultPtr(profile.LastTest),
+		Summary: profile.Summary(), Status: profile.Status(), AccountCount: accountCount,
+		LastTest:  cloneTestResultPtr(profile.LastTest),
 		CreatedAt: profile.CreatedAt, UpdatedAt: profile.UpdatedAt,
 	}
 }
@@ -438,45 +330,24 @@ func (s *Service) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	subs, err := s.subscriptionSnapshot(ctx)
-	if err != nil {
-		return err
-	}
-	s.replaceSnapshot(profiles, subs)
+	s.replaceSnapshot(profiles)
 	return nil
 }
 
-func (s *Service) subscriptionSnapshot(ctx context.Context) (map[string]Subscription, error) {
-	subscriptions, err := s.repo.ListSubscriptions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]Subscription, len(subscriptions))
-	for _, subscription := range subscriptions {
-		out[subscription.ID] = subscription
-	}
-	return out, nil
-}
-
-func (s *Service) replaceSnapshot(profiles []Profile, subs map[string]Subscription) {
+func (s *Service) replaceSnapshot(profiles []Profile) {
 	byID := make(map[string]Profile, len(profiles))
 	for _, profile := range profiles {
-		if subscription, ok := subs[profile.SubscriptionID]; ok {
-			profile.SubscriptionName = subscription.Name
-		}
+		profile.Kind = KindFixed
 		byID[profile.ID] = cloneProfile(profile)
 	}
 	s.mu.Lock()
 	s.byID = byID
-	s.subs = subs
 	s.mu.Unlock()
 }
 
 func (s *Service) putProfile(profile Profile) {
+	profile.Kind = KindFixed
 	s.mu.Lock()
-	if subscription, ok := s.subs[profile.SubscriptionID]; ok {
-		profile.SubscriptionName = subscription.Name
-	}
 	s.byID[profile.ID] = cloneProfile(profile)
 	s.mu.Unlock()
 }

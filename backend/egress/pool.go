@@ -23,7 +23,6 @@ type Egress interface {
 }
 
 type profileLookup func(id string) (Profile, bool)
-type profileState func(Profile) error
 
 type entry struct {
 	fingerprint string
@@ -40,28 +39,18 @@ type Pool struct {
 	directBase *http.Transport
 	entries    map[string]*entry
 	lookup     profileLookup
-	state      profileState
 }
 
-// NewPool 创建出口池。lookup 可暂时为 nil，由 Service 初始化后 Configure；
-// state 省略时仅做 profile 存在性与配置校验。
-func NewPool(lookup func(id string) (Profile, bool), state ...func(Profile) error) *Pool {
-	p := &Pool{entries: map[string]*entry{}}
-	var check func(Profile) error
-	if len(state) > 0 {
-		check = state[0]
-	}
-	p.lookup = lookup
-	p.state = check
-	return p
+// NewPool 创建出口池。lookup 可暂时为 nil，由 Service 初始化后 Configure。
+func NewPool(lookup func(id string) (Profile, bool)) *Pool {
+	return &Pool{entries: map[string]*entry{}, lookup: lookup}
 }
 
-// Configure 连接 Service 的并发安全快照与核心状态检查。应在服务启动时调用，
+// Configure 连接 Service 的并发安全快照。应在服务启动时调用，
 // 不应在请求路径反复替换。
-func (p *Pool) Configure(lookup func(id string) (Profile, bool), state func(Profile) error) {
+func (p *Pool) Configure(lookup func(id string) (Profile, bool)) {
 	p.mu.Lock()
 	p.lookup = lookup
-	p.state = state
 	p.mu.Unlock()
 }
 
@@ -141,7 +130,7 @@ func (p *Pool) Close() {
 func (p *Pool) newEntry(profile Profile, proxyURL *url.URL, fingerprint string) (*entry, error) {
 	base := directTransport()
 	base.Proxy = http.ProxyURL(proxyURL)
-	guarded := &guardedTransport{base: base, profile: cloneProfile(profile), state: p.state}
+	guarded := &guardedTransport{base: base, profile: cloneProfile(profile)}
 	return &entry{
 		fingerprint: fingerprint,
 		profile:     cloneProfile(profile),
@@ -158,31 +147,21 @@ func directTransport() *http.Transport {
 }
 
 func effectiveProxyURL(profile Profile) (*url.URL, error) {
-	switch profile.Kind {
-	case KindFixed:
-		if err := ValidateFixed(profile); err != nil {
-			return nil, unavailable(profile.Name, RedactError(err, profile.Password))
-		}
-		host := strings.TrimPrefix(strings.TrimSuffix(profile.Host, "]"), "[")
-		u := &url.URL{
-			Scheme: profile.Scheme,
-			Host:   net.JoinHostPort(host, strconv.Itoa(profile.Port)),
-		}
-		if profile.Username != "" {
-			u.User = url.UserPassword(profile.Username, profile.Password)
-		}
-		return u, nil
-	case KindSubscription:
-		if profile.ListenPort < 1 || profile.ListenPort > 65535 {
-			return nil, unavailable(profile.Name, "入站监听端口无效")
-		}
-		return &url.URL{
-			Scheme: "http",
-			Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(profile.ListenPort)),
-		}, nil
-	default:
+	if profile.Kind != KindFixed {
 		return nil, unavailable(profile.Name, "代理类型无效")
 	}
+	if err := ValidateFixed(profile); err != nil {
+		return nil, unavailable(profile.Name, RedactError(err, profile.Password))
+	}
+	host := strings.TrimPrefix(strings.TrimSuffix(profile.Host, "]"), "[")
+	u := &url.URL{
+		Scheme: profile.Scheme,
+		Host:   net.JoinHostPort(host, strconv.Itoa(profile.Port)),
+	}
+	if profile.Username != "" {
+		u.User = url.UserPassword(profile.Username, profile.Password)
+	}
+	return u, nil
 }
 
 func proxyFingerprint(u *url.URL) string {
@@ -201,15 +180,9 @@ func unavailable(name, reason string) error {
 type guardedTransport struct {
 	base    http.RoundTripper
 	profile Profile
-	state   profileState
 }
 
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.state != nil {
-		if err := t.state(cloneProfile(t.profile)); err != nil {
-			return nil, unavailable(t.profile.Name, RedactError(err, t.profile.Password))
-		}
-	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, t.networkError(err)
@@ -225,7 +198,7 @@ func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 func (t *guardedTransport) networkError(err error) error {
 	message := RedactError(err, t.profile.Password)
-	return apperr.New(apperr.UpstreamUnavailable,
+	return apperr.New(apperr.EgressUnavailable,
 		fmt.Sprintf("出口代理 %s: %s", t.profile.Name, message))
 }
 

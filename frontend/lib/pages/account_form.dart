@@ -1578,10 +1578,7 @@ class _AccountFormState extends State<AccountForm> {
             : '');
     final status = selected?.status ??
         (initial?.proxyId == _proxyId ? initial?.egress?.status ?? '' : '');
-    final unavailable = !known ||
-        status == 'node_missing' ||
-        status == 'core_unavailable' ||
-        status == 'subscription_missing';
+    final unavailable = !known || status == 'test_failed';
     return CollapsibleSection(
       icon: Icons.alt_route_outlined,
       title: '出口代理',
@@ -1613,8 +1610,7 @@ class _AccountFormState extends State<AccountForm> {
               if (id.isEmpty) return '直连';
               for (final profile in _egressProxies) {
                 if (profile.id == id) {
-                  final kind = profile.isFixed ? profile.scheme.toUpperCase() : '订阅节点';
-                  return '${profile.name}（$kind）';
+                  return '${profile.name}（${profile.scheme.toUpperCase()}）';
                 }
               }
               return '代理不存在（$id）';
@@ -1633,7 +1629,7 @@ class _AccountFormState extends State<AccountForm> {
             Text(
               !known
                   ? '代理不存在，请重新选择；保存前不会自动改为直连'
-                  : '${selected?.isFixed ?? initial?.egress?.kind == 'fixed' ? '固定代理' : '订阅节点'} · $summary',
+                  : '固定代理 · $summary',
               style: TextStyle(
                 fontSize: 12,
                 color: unavailable ? t.danger : t.dim,

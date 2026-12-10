@@ -15,18 +15,11 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/apperr"
 )
 
-const profileColumns = `id, name, kind, scheme, host, port, username, password,
-	COALESCE(subscription_id, ''), node_name, COALESCE(listen_port, 0), last_test, created_at, updated_at`
-
-const subscriptionColumns = `id, name, url, auto_update, interval_minutes, node_count,
-	updated_ok_at, last_error, last_error_at, created_at, updated_at`
+const profileColumns = `id, name, scheme, host, port, username, password, last_test, created_at, updated_at`
+const profileInsertColumns = `id, name, scheme, host, port, username, password, last_test, created_at, updated_at`
 
 type Repo struct {
 	pool *pgxpool.Pool
-}
-
-type profileExec interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
@@ -64,50 +57,22 @@ func (r *Repo) GetProfile(ctx context.Context, id string) (Profile, error) {
 }
 
 func (r *Repo) CreateProfile(ctx context.Context, p Profile) (Profile, error) {
-	return r.createProfile(ctx, r.pool, p)
-}
-
-func (r *Repo) CreateProfileTx(ctx context.Context, tx pgx.Tx, p Profile) (Profile, error) {
-	return r.createProfile(ctx, tx, p)
-}
-
-func (r *Repo) CreateSubscriptionProfile(ctx context.Context, p Profile, minPort, maxPort int) (Profile, error) {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return Profile{}, apperr.Wrap(apperr.StorageError, "begin proxy profile creation", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	port, err := r.AllocatePort(ctx, tx, minPort, maxPort)
-	if err != nil {
-		return Profile{}, err
-	}
-	p.ListenPort = port
-	created, err := r.CreateProfileTx(ctx, tx, p)
-	if err != nil {
-		return Profile{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Profile{}, apperr.Wrap(apperr.StorageError, "commit proxy profile creation", err)
-	}
-	return created, nil
-}
-
-func (r *Repo) createProfile(ctx context.Context, exec profileExec, p Profile) (Profile, error) {
 	if p.ID == "" {
 		p.ID = newID("px_")
 	}
+	p.Kind = KindFixed
 	now := time.Now().UTC()
 	p.CreatedAt, p.UpdatedAt = now, now
 	lastTest, err := encodeTestResult(p.LastTest)
 	if err != nil {
 		return Profile{}, err
 	}
-	_, err = exec.Exec(ctx, `INSERT INTO proxy_profiles (`+profileInsertColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		p.ID, p.Name, p.Kind, p.Scheme, p.Host, p.Port, p.Username, p.Password,
-		nullString(p.SubscriptionID), p.NodeName, nullInt(p.ListenPort), lastTest, p.CreatedAt, p.UpdatedAt)
+	_, err = r.pool.Exec(ctx, `INSERT INTO proxy_profiles (`+profileInsertColumns+`)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		p.ID, p.Name, p.Scheme, p.Host, p.Port, p.Username, p.Password,
+		lastTest, p.CreatedAt, p.UpdatedAt)
 	if err != nil {
-		return Profile{}, r.mapProfileWriteErr(ctx, err, p)
+		return Profile{}, mapProfileWriteErr(err, p)
 	}
 	return p, nil
 }
@@ -117,23 +82,15 @@ func (r *Repo) UpdateProfile(ctx context.Context, p Profile) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	if p.Kind != "" && p.Kind != existing.Kind {
-		return Profile{}, apperr.New(apperr.InvalidRequest, "kind: 命名代理类型不可修改")
-	}
-	if existing.Kind == KindSubscription && p.SubscriptionID != "" && p.SubscriptionID != existing.SubscriptionID {
-		return Profile{}, apperr.New(apperr.InvalidRequest, "subscription_id: 所属订阅不可修改")
-	}
-	p.Kind = existing.Kind
-	p.SubscriptionID = existing.SubscriptionID
-	p.ListenPort = existing.ListenPort
+	p.Kind = KindFixed
 	p.LastTest = existing.LastTest
 	p.CreatedAt = existing.CreatedAt
 	p.UpdatedAt = time.Now().UTC()
 	tag, err := r.pool.Exec(ctx, `UPDATE proxy_profiles SET
-		name=$2, scheme=$3, host=$4, port=$5, username=$6, password=$7, node_name=$8, updated_at=$9
-		WHERE id=$1`, p.ID, p.Name, p.Scheme, p.Host, p.Port, p.Username, p.Password, p.NodeName, p.UpdatedAt)
+		name=$2, scheme=$3, host=$4, port=$5, username=$6, password=$7, updated_at=$8
+		WHERE id=$1`, p.ID, p.Name, p.Scheme, p.Host, p.Port, p.Username, p.Password, p.UpdatedAt)
 	if err != nil {
-		return Profile{}, r.mapProfileWriteErr(ctx, err, p)
+		return Profile{}, mapProfileWriteErr(err, p)
 	}
 	if tag.RowsAffected() == 0 {
 		return Profile{}, apperr.New(apperr.NotFound, fmt.Sprintf("proxy profile %q not found", p.ID))
@@ -215,164 +172,6 @@ func (r *Repo) SaveTestResult(ctx context.Context, id string, result TestResult)
 	return nil
 }
 
-func (r *Repo) AllocatePort(ctx context.Context, tx pgx.Tx, min, max int) (int, error) {
-	if min < 1 || max > 65535 || min > max {
-		return 0, apperr.New(apperr.InvalidRequest, "port_range: 端口区间无效")
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1919250477)`); err != nil {
-		return 0, apperr.Wrap(apperr.StorageError, "lock proxy port allocation", err)
-	}
-	var port int
-	err := tx.QueryRow(ctx, `SELECT candidate FROM generate_series($1::int, $2::int) AS candidate
-		WHERE NOT EXISTS (SELECT 1 FROM proxy_profiles WHERE listen_port=candidate)
-		ORDER BY candidate LIMIT 1`, min, max).Scan(&port)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, apperr.New(apperr.InvalidRequest, "listen_port: 端口区间已耗尽")
-	}
-	if err != nil {
-		return 0, apperr.Wrap(apperr.StorageError, "allocate proxy listener port", err)
-	}
-	return port, nil
-}
-
-func (r *Repo) ListSubscriptions(ctx context.Context) ([]Subscription, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+subscriptionColumns+` FROM proxy_subscriptions ORDER BY name, id`)
-	if err != nil {
-		return nil, apperr.Wrap(apperr.StorageError, "list proxy subscriptions", err)
-	}
-	defer rows.Close()
-	out := []Subscription{}
-	for rows.Next() {
-		s, err := scanSubscription(rows)
-		if err != nil {
-			return nil, apperr.Wrap(apperr.StorageError, "scan proxy subscription", err)
-		}
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, apperr.Wrap(apperr.StorageError, "list proxy subscriptions", err)
-	}
-	return out, nil
-}
-
-func (r *Repo) GetSubscription(ctx context.Context, id string) (Subscription, error) {
-	s, err := scanSubscription(r.pool.QueryRow(ctx, `SELECT `+subscriptionColumns+` FROM proxy_subscriptions WHERE id=$1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Subscription{}, apperr.New(apperr.NotFound, fmt.Sprintf("proxy subscription %q not found", id))
-	}
-	if err != nil {
-		return Subscription{}, apperr.Wrap(apperr.StorageError, "read proxy subscription", err)
-	}
-	return s, nil
-}
-
-func (r *Repo) CreateSubscription(ctx context.Context, s Subscription) (Subscription, error) {
-	if s.ID == "" {
-		s.ID = newID("sub_")
-	}
-	now := time.Now().UTC()
-	s.CreatedAt, s.UpdatedAt = now, now
-	_, err := r.pool.Exec(ctx, `INSERT INTO proxy_subscriptions (`+subscriptionInsertColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		s.ID, s.Name, s.URL, s.AutoUpdate, s.IntervalMinutes, s.NodeCount, s.UpdatedOKAt,
-		s.LastError, s.LastErrorAt, s.CreatedAt, s.UpdatedAt)
-	if err != nil {
-		return Subscription{}, mapSubscriptionWriteErr(err, s)
-	}
-	return s, nil
-}
-
-func (r *Repo) UpdateSubscription(ctx context.Context, s Subscription) (Subscription, error) {
-	existing, err := r.GetSubscription(ctx, s.ID)
-	if err != nil {
-		return Subscription{}, err
-	}
-	s.NodeCount = existing.NodeCount
-	s.UpdatedOKAt = existing.UpdatedOKAt
-	s.LastError = existing.LastError
-	s.LastErrorAt = existing.LastErrorAt
-	s.CreatedAt = existing.CreatedAt
-	s.UpdatedAt = time.Now().UTC()
-	tag, err := r.pool.Exec(ctx, `UPDATE proxy_subscriptions SET
-		name=$2, url=$3, auto_update=$4, interval_minutes=$5, updated_at=$6 WHERE id=$1`,
-		s.ID, s.Name, s.URL, s.AutoUpdate, s.IntervalMinutes, s.UpdatedAt)
-	if err != nil {
-		return Subscription{}, mapSubscriptionWriteErr(err, s)
-	}
-	if tag.RowsAffected() == 0 {
-		return Subscription{}, apperr.New(apperr.NotFound, fmt.Sprintf("proxy subscription %q not found", s.ID))
-	}
-	return s, nil
-}
-
-func (r *Repo) DeleteSubscription(ctx context.Context, id string) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM proxy_subscriptions WHERE id=$1`, id)
-	if isPGCode(err, "23503") {
-		refs, lookupErr := r.SubscriptionRefs(ctx, id)
-		if lookupErr != nil {
-			return lookupErr
-		}
-		message := "proxy subscription is in use"
-		if len(refs) > 0 {
-			message += ": " + strings.Join(refs, ", ")
-		}
-		return apperr.WithRefs(apperr.New(apperr.InUse, message), refs)
-	}
-	if err != nil {
-		return apperr.Wrap(apperr.StorageError, "delete proxy subscription", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return apperr.New(apperr.NotFound, fmt.Sprintf("proxy subscription %q not found", id))
-	}
-	return nil
-}
-
-func (r *Repo) SubscriptionRefs(ctx context.Context, id string) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT name FROM proxy_profiles WHERE subscription_id=$1 ORDER BY name`, id)
-	if err != nil {
-		return nil, apperr.Wrap(apperr.StorageError, "list proxy subscription refs", err)
-	}
-	defer rows.Close()
-	return scanStrings(rows, "list proxy subscription refs")
-}
-
-func (r *Repo) SaveUpdateResult(ctx context.Context, id string, nodeCount int, okAt time.Time, updateErr error) error {
-	if updateErr == nil {
-		if okAt.IsZero() {
-			okAt = time.Now().UTC()
-		}
-		tag, err := r.pool.Exec(ctx, `UPDATE proxy_subscriptions SET
-			node_count=$2, updated_ok_at=$3, last_error='', last_error_at=NULL WHERE id=$1`, id, nodeCount, okAt)
-		if err != nil {
-			return apperr.Wrap(apperr.StorageError, "save proxy subscription update", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return apperr.New(apperr.NotFound, fmt.Sprintf("proxy subscription %q not found", id))
-		}
-		return nil
-	}
-	s, err := r.GetSubscription(ctx, id)
-	if err != nil {
-		return err
-	}
-	message := RedactError(updateErr, s.URL)
-	tag, err := r.pool.Exec(ctx, `UPDATE proxy_subscriptions SET last_error=$2, last_error_at=$3 WHERE id=$1`,
-		id, message, time.Now().UTC())
-	if err != nil {
-		return apperr.Wrap(apperr.StorageError, "save proxy subscription error", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return apperr.New(apperr.NotFound, fmt.Sprintf("proxy subscription %q not found", id))
-	}
-	return nil
-}
-
-const profileInsertColumns = `id, name, kind, scheme, host, port, username, password,
-	subscription_id, node_name, listen_port, last_test, created_at, updated_at`
-
-const subscriptionInsertColumns = `id, name, url, auto_update, interval_minutes, node_count,
-	updated_ok_at, last_error, last_error_at, created_at, updated_at`
-
 type scanner interface {
 	Scan(dest ...any) error
 }
@@ -380,10 +179,11 @@ type scanner interface {
 func scanProfile(s scanner) (Profile, error) {
 	var p Profile
 	var raw []byte
-	if err := s.Scan(&p.ID, &p.Name, &p.Kind, &p.Scheme, &p.Host, &p.Port, &p.Username, &p.Password,
-		&p.SubscriptionID, &p.NodeName, &p.ListenPort, &raw, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	if err := s.Scan(&p.ID, &p.Name, &p.Scheme, &p.Host, &p.Port, &p.Username, &p.Password,
+		&raw, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return Profile{}, err
 	}
+	p.Kind = KindFixed
 	if len(raw) > 0 && string(raw) != "null" {
 		var result TestResult
 		if err := json.Unmarshal(raw, &result); err != nil {
@@ -392,13 +192,6 @@ func scanProfile(s scanner) (Profile, error) {
 		p.LastTest = &result
 	}
 	return p, nil
-}
-
-func scanSubscription(s scanner) (Subscription, error) {
-	var out Subscription
-	err := s.Scan(&out.ID, &out.Name, &out.URL, &out.AutoUpdate, &out.IntervalMinutes, &out.NodeCount,
-		&out.UpdatedOKAt, &out.LastError, &out.LastErrorAt, &out.CreatedAt, &out.UpdatedAt)
-	return out, err
 }
 
 func scanStrings(rows pgx.Rows, operation string) ([]string, error) {
@@ -427,57 +220,20 @@ func encodeTestResult(result *TestResult) (any, error) {
 	return raw, nil
 }
 
-func nullString(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
-}
-
-func nullInt(value int) any {
-	if value == 0 {
-		return nil
-	}
-	return value
-}
-
 func isPGCode(err error, code string) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
-func (r *Repo) mapProfileWriteErr(ctx context.Context, err error, p Profile) error {
+func mapProfileWriteErr(err error, p Profile) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505":
-			if pgErr.ConstraintName == "proxy_profiles_sub_node_idx" {
-				var existing Profile
-				existing, lookupErr := scanProfile(r.pool.QueryRow(ctx, `SELECT `+profileColumns+`
-					FROM proxy_profiles WHERE subscription_id=$1 AND node_name=$2 AND kind='subscription'`, p.SubscriptionID, p.NodeName))
-				if lookupErr == nil {
-					return apperr.New(apperr.AlreadyExists, fmt.Sprintf("节点已保存为代理 %s (%s)", existing.ID, existing.Name))
-				}
-			}
 			return apperr.New(apperr.AlreadyExists, fmt.Sprintf("proxy profile %q already exists", p.Name))
-		case "23503":
-			return apperr.New(apperr.InvalidRequest, "subscription_id: 订阅不存在")
 		case "23514":
 			return apperr.New(apperr.InvalidRequest, "profile: 代理字段形态无效")
 		}
 	}
 	return apperr.Wrap(apperr.StorageError, "write proxy profile", err)
-}
-
-func mapSubscriptionWriteErr(err error, s Subscription) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505":
-			return apperr.New(apperr.AlreadyExists, fmt.Sprintf("proxy subscription %q already exists", s.Name))
-		case "23514":
-			return apperr.New(apperr.InvalidRequest, "interval_minutes: 必须在 30–10080 分钟范围内")
-		}
-	}
-	return apperr.Wrap(apperr.StorageError, "write proxy subscription", err)
 }

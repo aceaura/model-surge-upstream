@@ -19,7 +19,7 @@ class _TestSettingsStore extends SettingsStore {
 }
 
 void main() {
-  testWidgets('侧栏网络分组包含出口代理与代理订阅并可点击切页', (tester) async {
+  testWidgets('侧栏网络分组仅保留出口代理并可点击切页', (tester) async {
     SharedPreferences.setMockInitialValues(const {});
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -40,12 +40,6 @@ void main() {
       }
       if (path == '/admin/egress/proxies') {
         return egressJson({'proxies': []});
-      }
-      if (path == '/admin/egress/subscriptions') {
-        return egressJson({'subscriptions': []});
-      }
-      if (path == '/admin/egress/status') {
-        return egressJson({'state': 'disabled', 'version': ''});
       }
       if (path == '/admin/usage/summary') {
         return egressJson({
@@ -85,17 +79,12 @@ void main() {
     expect(find.text('网络'), findsOneWidget);
     expect(find.text('系统'), findsOneWidget);
     expect(find.text('出口代理'), findsOneWidget);
-    expect(find.text('代理订阅'), findsOneWidget);
+    expect(find.text('代理订阅'), findsNothing);
 
     await tester.tap(find.text('出口代理'));
     await tester.pumpAndSettle();
     expect(find.text('出口代理'), findsNWidgets(2));
-    expect(find.textContaining('为每个上游账号选择独立出口'), findsOneWidget);
-
-    await tester.tap(find.text('代理订阅'));
-    await tester.pumpAndSettle();
-    expect(find.text('Mihomo 核心 · 未启用'), findsOneWidget);
-    expect(find.text('仅本应用使用 · 未修改系统代理'), findsOneWidget);
+    expect(find.textContaining('为每个上游账号选择独立固定出口'), findsOneWidget);
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();

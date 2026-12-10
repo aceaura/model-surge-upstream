@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -34,8 +33,8 @@ func TestServiceLoadsSnapshotAndSummary(t *testing.T) {
 	if summary == nil || summary.Name != "saved" || summary.Summary != "http proxy.example.com:8080" || summary.Status != string(StatusUntested) {
 		t.Fatalf("summary=%+v", summary)
 	}
-	if service.Summary("missing") != nil || service.Status().State != CoreDisabled {
-		t.Fatalf("missing summary or core status=%+v", service.Status())
+	if service.Summary("missing") != nil {
+		t.Fatal("missing profile returned a summary")
 	}
 }
 
@@ -92,7 +91,7 @@ func TestServiceFixedCreateUpdatePasswordAndInvalidate(t *testing.T) {
 	if profile.Password != "" {
 		t.Fatalf("stored password=%q", profile.Password)
 	}
-	if _, err := service.UpdateFixed(ctx, created.ID, FixedPatch{Kind: KindSubscription}); !apperr.Is(err, apperr.InvalidRequest) {
+	if _, err := service.UpdateFixed(ctx, created.ID, FixedPatch{Kind: Kind("subscription")}); !apperr.Is(err, apperr.InvalidRequest) {
 		t.Fatalf("kind mutation error=%v", err)
 	}
 	if _, err := service.CreateFixed(ctx, Profile{Kind: KindFixed, Name: "bad", Scheme: "http", Host: "x", Port: 0}); !apperr.Is(err, apperr.InvalidRequest) {
@@ -231,58 +230,6 @@ func TestServiceDraftFailureIsRedactedAndNotSaved(t *testing.T) {
 	}
 }
 
-func TestServiceSubscriptionWithoutCoreFailsClosed(t *testing.T) {
-	profile := Profile{ID: "px-node", Name: "node", Kind: KindSubscription, SubscriptionID: "sub-one", NodeName: "node-a", ListenPort: 17890}
-	store := newServiceStore(profile)
-	store.subs[profile.SubscriptionID] = Subscription{ID: profile.SubscriptionID, Name: "subscription"}
-	service, pool := newFixedService(t, store, "http://example.test")
-	defer pool.Close()
-
-	views, err := service.ListProfileViews(context.Background())
-	if err != nil || len(views) != 1 || views[0].Status != StatusCoreUnavailable || views[0].Summary != "subscription · node-a" {
-		t.Fatalf("subscription view=%+v err=%v", views, err)
-	}
-	rt, err := pool.RoundTripper(profile.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := NewClient(rt, time.Second).Get("http://127.0.0.1:1/never-direct")
-	if resp != nil {
-		resp.Body.Close()
-	}
-	if !apperr.Is(err, apperr.EgressUnavailable) || !strings.Contains(fmt.Sprint(err), "核心未接入") {
-		t.Fatalf("subscription without core error=%v", err)
-	}
-}
-
-func TestServiceSubscriptionViewIncludesNodeType(t *testing.T) {
-	profile := Profile{ID: "px-node", Name: "node", Kind: KindSubscription, SubscriptionID: "sub-one", NodeName: "node-a", ListenPort: 17890}
-	store := newServiceStore(profile)
-	store.subs[profile.SubscriptionID] = Subscription{ID: profile.SubscriptionID, Name: "subscription"}
-	service, pool := newFixedService(t, store, "http://example.test")
-	defer pool.Close()
-	service.WithCore(&Core{
-		status: CoreStatus{State: CoreReady},
-		nodes: coreNodeSnapshot{
-			nodes:  map[string]map[string]struct{}{"sub-one": {"node-a": {}}},
-			types:  map[string]map[string]string{"sub-one": {"node-a": "Shadowsocks"}},
-			groups: map[string]groupSelection{"px-node": {subscriptionID: "sub-one", nodeName: "node-a", now: "sub-one|node-a"}},
-		},
-	})
-
-	views, err := service.ListProfileViews(context.Background())
-	if err != nil || len(views) != 1 || views[0].NodeType != "Shadowsocks" {
-		t.Fatalf("subscription view=%+v err=%v", views, err)
-	}
-	core := &Core{nodes: coreNodeSnapshot{types: map[string]map[string]string{"sub-one": {"node-a": "Trojan"}}}}
-	if got := core.NodeType("sub-one", "node-a"); got != "Trojan" {
-		t.Fatalf("node type=%q", got)
-	}
-	if got := core.NodeType("sub-one", "missing"); got != "" {
-		t.Fatalf("missing node type=%q", got)
-	}
-}
-
 func serviceProfile(id, name, scheme, host string, port int) Profile {
 	return Profile{ID: id, Name: name, Kind: KindFixed, Scheme: scheme, Host: host, Port: port}
 }
@@ -300,13 +247,12 @@ func newFixedService(t *testing.T, store *serviceStore, testURL string) (*Servic
 
 type serviceStore struct {
 	profiles map[string]Profile
-	subs     map[string]Subscription
 	refs     map[string][]string
 	saves    int
 }
 
 func newServiceStore(profiles ...Profile) *serviceStore {
-	s := &serviceStore{profiles: map[string]Profile{}, subs: map[string]Subscription{}, refs: map[string][]string{}}
+	s := &serviceStore{profiles: map[string]Profile{}, refs: map[string][]string{}}
 	for _, profile := range profiles {
 		if profile.CreatedAt.IsZero() {
 			profile.CreatedAt = time.Now().UTC()
@@ -395,12 +341,4 @@ func (s *serviceStore) SaveTestResult(_ context.Context, id string, result TestR
 	s.profiles[id] = profile
 	s.saves++
 	return nil
-}
-
-func (s *serviceStore) ListSubscriptions(context.Context) ([]Subscription, error) {
-	out := make([]Subscription, 0, len(s.subs))
-	for _, subscription := range s.subs {
-		out = append(out, subscription)
-	}
-	return out, nil
 }

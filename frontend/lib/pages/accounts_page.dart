@@ -471,9 +471,7 @@ class _AccountsPageState extends State<AccountsPage> {
                   ),
                   decoration: BoxDecoration(
                     color: switch (a.egress!.status) {
-                      'node_missing' ||
-                      'core_unavailable' ||
-                      'subscription_missing' => t.dangerSoft,
+                      'test_failed' => t.dangerSoft,
                       _ => t.primarySoft,
                     },
                     borderRadius: BorderRadius.circular(5),
@@ -484,9 +482,7 @@ class _AccountsPageState extends State<AccountsPage> {
                     style: TextStyle(
                       fontSize: 11,
                       color: switch (a.egress!.status) {
-                        'node_missing' ||
-                        'core_unavailable' ||
-                        'subscription_missing' => t.danger,
+                        'test_failed' => t.danger,
                         _ => t.primary,
                       },
                     ),

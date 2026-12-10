@@ -3,7 +3,6 @@ package egress
 import (
 	"fmt"
 	"net"
-	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -28,20 +27,6 @@ func ValidateFixed(p Profile) error {
 	}
 	if p.Password != "" && strings.TrimSpace(p.Username) == "" {
 		return invalid("password", "密码须配合用户名")
-	}
-	return nil
-}
-
-func ValidateSubscription(s Subscription) error {
-	if err := validateName(s.Name); err != nil {
-		return err
-	}
-	u, err := url.Parse(s.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return invalid("url", "必须是有效的 http 或 https URL")
-	}
-	if s.IntervalMinutes < 30 || s.IntervalMinutes > 10080 {
-		return invalid("interval_minutes", "必须在 30–10080 分钟范围内")
 	}
 	return nil
 }

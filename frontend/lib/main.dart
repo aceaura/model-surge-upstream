@@ -7,7 +7,6 @@ import 'pages/accounts_page.dart';
 import 'pages/all_models_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/egress_proxies_page.dart';
-import 'pages/egress_subscriptions_page.dart';
 import 'pages/logs_page.dart';
 import 'pages/providers_page.dart';
 import 'pages/settings_hub_page.dart';
@@ -202,18 +201,7 @@ class _AdminShellState extends State<AdminShell> {
         () => EgressProxiesPage(
           client: client,
           onOpenSettings: _openSettings,
-          onOpenSubscriptions: () => _onNav('egress_subs'),
           active: _page == 'egress_proxies',
-        ),
-      ),
-      _NavItem(
-        'egress_subs',
-        Icons.cloud_sync_outlined,
-        '代理订阅',
-        () => EgressSubscriptionsPage(
-          client: client,
-          onOpenSettings: _openSettings,
-          active: _page == 'egress_subs',
         ),
       ),
       _NavItem(
@@ -261,8 +249,8 @@ class _AdminShellState extends State<AdminShell> {
     ];
     final groups = [
       _NavGroup('管理', items.sublist(0, 3)),
-      _NavGroup('网络', items.sublist(3, 5)),
-      _NavGroup('系统', items.sublist(5)),
+      _NavGroup('网络', items.sublist(3, 4)),
+      _NavGroup('系统', items.sublist(4)),
     ];
     final cur = items.firstWhere((i) => i.id == _page, orElse: () => items[0]);
     final contentBg = Theme.of(context).brightness == Brightness.light
