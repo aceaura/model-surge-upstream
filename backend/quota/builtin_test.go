@@ -588,7 +588,7 @@ func TestBailianMintFailureSanitization(t *testing.T) {
 			defer srv.Close()
 			q := New(fakeAccounts{}, time.Minute)
 			q.SetClient(&http.Client{Transport: hostRewrite{target: srv.URL}})
-			_, err := q.mintBailian(context.Background(), bailianAuthCredential())
+			_, err := q.mintBailian(context.Background(), q.client, bailianAuthCredential())
 			if err == nil || calls.Load() != 1 {
 				t.Fatal("invalid mint or redirect must fail without following redirects")
 			}
@@ -601,7 +601,7 @@ func TestBailianMintFailureSanitization(t *testing.T) {
 	}
 	q := New(fakeAccounts{}, time.Minute)
 	q.SetClient(&http.Client{Transport: bailianRoundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("fixture-secret") })})
-	if _, err := q.mintBailian(context.Background(), bailianAuthCredential()); err == nil || strings.Contains(err.Error(), "fixture-secret") {
+	if _, err := q.mintBailian(context.Background(), q.client, bailianAuthCredential()); err == nil || strings.Contains(err.Error(), "fixture-secret") {
 		t.Fatal("transport error must be sanitized")
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/resolve"
 )
 
-func deepseekMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error) {
+func deepseekMeters(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(acc.EffectiveBaseURL(spec), "/")+"/user/balance", nil)
 	if err != nil {
@@ -24,7 +24,7 @@ func deepseekMeters(ctx context.Context, q *Quota, spec provider.Spec, acc accou
 	for k, v := range resolve.AuthHeaders(spec, acc) {
 		req.Header.Set(k, v)
 	}
-	body, header, err := q.do(req)
+	body, header, err := q.do(client, req)
 	if err != nil {
 		return nil, err
 	}

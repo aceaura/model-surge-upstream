@@ -10,7 +10,7 @@ import 'package:msu_admin/pages/accounts_page.dart';
 import 'package:msu_admin/theme.dart';
 
 /// 列表数据固定一条账号;account-test 的响应由 testResult 参数注入。
-ApiClient fakeClient(Map<String, dynamic> testResult) => ApiClient(
+ApiClient fakeClient(Map<String, dynamic> testResult, {Map<String, dynamic>? account}) => ApiClient(
       baseUrl: 'http://127.0.0.1:8080',
       adminKey: 'adm',
       httpClient: MockClient((request) async {
@@ -21,14 +21,15 @@ ApiClient fakeClient(Map<String, dynamic> testResult) => ApiClient(
         } else if (path == '/admin/accounts') {
           payload = {
             'accounts': [
-              {
-                'name': 'ds-1',
-                'provider_id': 'deepseek.global.api.standard',
-                'credential': {'api_key': 'sk-***'},
-                'base_url': 'https://api.deepseek.com',
-                'headers': <String, dynamic>{},
-                'enabled': true,
-              }
+              account ??
+                  {
+                    'name': 'ds-1',
+                    'provider_id': 'deepseek.global.api.standard',
+                    'credential': {'api_key': 'sk-***'},
+                    'base_url': 'https://api.deepseek.com',
+                    'headers': <String, dynamic>{},
+                    'enabled': true,
+                  }
             ]
           };
         } else if (path == '/admin/providers') {
@@ -38,11 +39,12 @@ ApiClient fakeClient(Map<String, dynamic> testResult) => ApiClient(
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
 
-Future<void> pumpPage(WidgetTester tester, Map<String, dynamic> testResult) async {
+Future<void> pumpPage(WidgetTester tester, Map<String, dynamic> testResult,
+    {Map<String, dynamic>? account}) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -50,7 +52,7 @@ Future<void> pumpPage(WidgetTester tester, Map<String, dynamic> testResult) asyn
     theme: buildAppTheme(),
     home: Scaffold(
       body: AccountsPage(
-        client: fakeClient(testResult),
+        client: fakeClient(testResult, account: account),
         onOpenSettings: () {},
         onOpenModels: (_) {},
       ),
@@ -116,6 +118,113 @@ Future<List<Map<String, dynamic>>> pumpTogglePage(
 }
 
 void main() {
+  for (final status in ['ready', 'node_missing']) {
+    testWidgets('账号行展示 $status 出口摘要与状态色', (tester) async {
+      await pumpPage(tester, const {}, account: {
+        'name': 'ds-1',
+        'provider_id': 'deepseek.global.api.standard',
+        'credential': {'api_key': 'sk-***'},
+        'base_url': 'https://api.deepseek.com',
+        'headers': <String, dynamic>{},
+        'enabled': true,
+        'proxy_id': 'px_1',
+        'egress': {
+          'name': '办公线',
+          'kind': 'fixed',
+          'summary': 'http 127.0.0.1:17890',
+          'status': status,
+        },
+      });
+
+      final tag = tester.widget<Text>(find.text('http 127.0.0.1:17890'));
+      expect(tag.style?.color,
+          status == 'ready' ? tester.element(find.byType(AccountsPage)).tokens.primary : tester.element(find.byType(AccountsPage)).tokens.danger);
+      expect(tag.overflow, TextOverflow.ellipsis);
+    });
+  }
+
+  testWidgets('窄卡片额度与操作换行且无 overflow', (tester) async {
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        final Map<String, dynamic> payload;
+        if (request.url.path == '/admin/accounts') {
+          payload = {
+            'accounts': [
+              {
+                'name': 'ds-1',
+                'provider_id': 'deepseek.global.api.standard',
+                'credential': {'api_key': 'sk-***'},
+                'base_url': 'https://api.deepseek.com',
+                'headers': <String, dynamic>{},
+                'enabled': true,
+                'proxy_id': 'px_1',
+                'egress': {
+                  'name': '办公线',
+                  'kind': 'fixed',
+                  'summary': 'http 127.0.0.1:17890',
+                  'status': 'ready',
+                },
+              }
+            ]
+          };
+        } else if (request.url.path == '/admin/providers') {
+          payload = {
+            'providers': [
+              {
+                'id': 'deepseek.global.api.standard',
+                'quota_queryable': true,
+              }
+            ]
+          };
+        } else if (request.url.path == '/admin/accounts/ds-1/quota') {
+          payload = {
+            'account': 'ds-1',
+            'queryable': true,
+            'meters': [
+              for (final label in ['5小时', '7天', '本月'])
+                {
+                  'kind': 'usage',
+                  'unit': 'percent',
+                  'label': label,
+                  'used': 16.0,
+                  'total': 100.0,
+                  'remaining': 84.0,
+                  'reset_at': DateTime.now()
+                      .add(const Duration(days: 6, hours: 18))
+                      .toUtc()
+                      .toIso8601String(),
+                }
+            ],
+          };
+        } else {
+          payload = {};
+        }
+        return http.Response(jsonEncode(payload), 200,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      }),
+    );
+    tester.view.physicalSize = const Size(700, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppDarkTheme(),
+      home: Scaffold(
+        body: AccountsPage(
+          client: client,
+          onOpenSettings: () {},
+          onOpenModels: (_) {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('http 127.0.0.1:17890'), findsOneWidget);
+    expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+  });
+
   testWidgets('眼睛开关只隐藏本页停用账号,再点击恢复且不写服务端', (tester) async {
     var writes = 0;
     final client = ApiClient(
@@ -147,7 +256,7 @@ void main() {
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
     tester.view.physicalSize = const Size(1400, 1000);
@@ -214,7 +323,7 @@ void main() {
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
 
@@ -323,7 +432,7 @@ void main() {
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
 
@@ -448,7 +557,7 @@ void main() {
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
     tester.view.physicalSize = const Size(1400, 1000);
@@ -506,7 +615,7 @@ void main() {
           payload = {};
         }
         return http.Response(jsonEncode(payload), 200,
-            headers: {'content-type': 'application/json'});
+            headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
 

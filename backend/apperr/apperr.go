@@ -10,6 +10,7 @@ const (
 	Unauthorized      Code = "unauthorized"
 	NotFound          Code = "not_found"
 	AlreadyExists     Code = "already_exists"
+	InUse             Code = "in_use"
 	AccountDisabled   Code = "account_disabled"
 	ModelDisabled     Code = "model_disabled"
 	InvalidProvider   Code = "invalid_provider"
@@ -21,13 +22,15 @@ const (
 	// UpstreamUnavailable 表示调用上游自身接口（如模型列举）失败。
 	UpstreamUnavailable Code = "upstream_unavailable"
 	// UpstreamTimeout 表示上游调用超时（network_errors.py TIMEOUT 分类 → 504）。
-	UpstreamTimeout Code = "upstream_timeout"
-	StorageError    Code = "storage_error"
+	UpstreamTimeout   Code = "upstream_timeout"
+	EgressUnavailable Code = "egress_unavailable"
+	StorageError      Code = "storage_error"
 )
 
 type Error struct {
 	Code    Code
 	Message string
+	Refs    []string
 	cause   error
 }
 
@@ -44,6 +47,16 @@ func New(code Code, message string) *Error { return &Error{Code: code, Message: 
 
 func Wrap(code Code, message string, cause error) *Error {
 	return &Error{Code: code, Message: message, cause: cause}
+}
+
+func WithRefs(err error, refs []string) *Error {
+	var domain *Error
+	if errors.As(err, &domain) {
+		cloned := *domain
+		cloned.Refs = append([]string(nil), refs...)
+		return &cloned
+	}
+	return &Error{Code: StorageError, Message: "internal error", Refs: append([]string(nil), refs...), cause: err}
 }
 
 // CodeOf 提取错误码，非领域错误一律视为 storage_error。

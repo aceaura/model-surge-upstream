@@ -19,6 +19,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/cache"
 	"github.com/aceaura/model-surge-upstream/backend/chat"
 	"github.com/aceaura/model-surge-upstream/backend/config"
+	"github.com/aceaura/model-surge-upstream/backend/egress"
 	"github.com/aceaura/model-surge-upstream/backend/httpapi"
 	"github.com/aceaura/model-surge-upstream/backend/model"
 	"github.com/aceaura/model-surge-upstream/backend/oauth"
@@ -63,17 +64,35 @@ func run() error {
 	c := cache.New(backend, cfg.CacheTTL)
 
 	accounts := account.NewRepo(db.Pool(), c)
+	egressRepo := egress.NewRepo(db.Pool())
+	egressCore := egress.NewCore(egress.CoreConfig{
+		Bin: cfg.MihomoBin, Dir: cfg.EgressDir, ControllerPort: cfg.EgressControllerPort,
+		PortMin: cfg.EgressPortMin, PortMax: cfg.EgressPortMax,
+	})
+	go egressCore.Run(ctx)
+	defer egressCore.Stop()
+	egressPool := egress.NewPool(nil)
+	egressService, err := egress.NewService(ctx, egressRepo, egressPool, cfg.EgressTestURL, egressCore)
+	if err != nil {
+		return fmt.Errorf("load egress profiles: %s", egress.RedactError(err))
+	}
+	defer egressPool.Close()
+	// 核心或订阅暂时不可用不阻断固定代理与直连；订阅账号由 guard 失败关闭。
+	if err := egressService.RestoreSubscriptions(ctx); err != nil {
+		log.Printf("egress: restore subscriptions: %s", egress.RedactError(err))
+	}
+	go egressService.RunSubscriptionSync(ctx)
 	models := model.NewRepo(db.Pool(), c, accountLookup(accounts))
 	// OAuth 登录态(ChatGPT 订阅)的 token 生命周期:解析面取活体 token,
 	// 转发面 401 时作废旧 token 触发续期。
-	tokens := oauth.NewManager(accounts)
-	upstream := upmodels.New(accounts, cfg.QuotaTTL)
+	tokens := oauth.NewManager(accounts, egressPool)
+	upstream := upmodels.New(accounts, cfg.QuotaTTL, egressPool)
 	// 推理档自动模式的声明来源是上游 /models;oauth 账号查清单的头
 	// (活体 token+codex 头集)复用解析面的头构造。
 	resolver := loggedResolver{inner: resolve.NewResolver(accounts, models).
 		WithTokens(tokens).WithEffortDeclarations(upstream)}
 	upstream.WithHeaderSource(resolver.inner).WithTokenInvalidator(tokens)
-	quotas := quota.New(accounts, cfg.QuotaTTL)
+	quotas := quota.New(accounts, cfg.QuotaTTL, egressPool)
 	// 额度脚本的 {{accessToken}} 复用同一个 token 生命周期管理。
 	quotas.SetTokenSource(tokens)
 	// 账号活动追踪:转发面/对话面每服务一次请求触活一次,额度定时轮询
@@ -84,7 +103,7 @@ func run() error {
 	// 启动时按已存配置开监听；应用失败（如端口被占）只告警，
 	// 管理面不可用才是致命问题，转发面不是。
 	proxyRepo := proxysettings.NewRepo(db.Pool())
-	proxySup := loggedApply{inner: proxyplane.NewSupervisor(resolver, proxyUsage(db, act), tokens)}
+	proxySup := loggedApply{inner: proxyplane.NewSupervisor(resolver, proxyUsage(db, act), tokens).WithEgress(egressPool)}
 	defer proxySup.inner.Close()
 	if s, err := proxyRepo.Get(ctx); err != nil {
 		log.Printf("proxyplane: load settings: %v", err)
@@ -93,7 +112,7 @@ func run() error {
 	}
 
 	// 对话页：会话与消息落库，补全走解析出的上游目标。
-	chats := chat.NewService(chat.NewRepo(db.Pool()), resolver, chatUsage(db, act)).WithTokenInvalidator(tokens)
+	chats := chat.NewService(chat.NewRepo(db.Pool()), resolver, chatUsage(db, act)).WithTokenInvalidator(tokens).WithEgress(egressPool)
 
 	handler := withRequestLog(httpapi.NewServer(httpapi.Deps{
 		Accounts:       accounts,
@@ -107,6 +126,8 @@ func run() error {
 		Usage:          db,
 		Health:         health{db: db, cache: c},
 		OAuth:          tokens,
+		Egress:         egressPool,
+		EgressCatalog:  egressService,
 		Activity:       act,
 		AdminKey:       cfg.AdminKey,
 	}))

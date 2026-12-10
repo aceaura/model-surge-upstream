@@ -38,7 +38,15 @@ const respSnippet = 300
 // sessionKey 用于按账号+会话派生 codex 的 session_id/conversation_id 和
 // OpenCode 的 x-opencode-session，其余提供商忽略。effort 是对话页选定的
 // 推理档（空=默认），见 applyEffort。
+type Egress interface {
+	RoundTripper(proxyID string) (http.RoundTripper, error)
+}
+
 func Complete(ctx context.Context, target resolve.ResolvedTarget, sessionKey, effort string, history []Message) (string, usage.Usage, int, error) {
+	return CompleteWithEgress(ctx, target, sessionKey, effort, history, nil)
+}
+
+func CompleteWithEgress(ctx context.Context, target resolve.ResolvedTarget, sessionKey, effort string, history []Message, egress Egress) (string, usage.Usage, int, error) {
 	suffix, body, err := buildRequest(target, history)
 	if err != nil {
 		return "", usage.Usage{}, 0, err
@@ -85,9 +93,20 @@ func Complete(ctx context.Context, target resolve.ResolvedTarget, sessionKey, ef
 		req.Header.Set("x-client-request-id", randomUUID())
 	}
 
-	client := &http.Client{Transport: kiro.NewTransport(nil)}
+	rt := kiro.NewTransport(nil)
+	if egress != nil {
+		var err error
+		rt, err = egress.RoundTripper(target.ProxyID)
+		if err != nil {
+			return "", usage.Usage{}, 0, err
+		}
+	}
+	client := &http.Client{Transport: rt}
 	resp, err := client.Do(req)
 	if err != nil {
+		if apperr.Is(err, apperr.EgressUnavailable) {
+			return "", usage.Usage{}, 0, err
+		}
 		return "", usage.Usage{}, 0, apperr.Wrap(apperr.UpstreamUnavailable, "upstream request failed", err)
 	}
 	defer resp.Body.Close()

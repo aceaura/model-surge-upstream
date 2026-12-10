@@ -18,7 +18,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/provider"
 )
 
-const columns = `name, provider_id, credential, base_url, headers, quota_settings, enabled, created_at, updated_at, sort_order`
+const columns = `name, provider_id, credential, base_url, headers, quota_settings, proxy_id, enabled, created_at, updated_at, sort_order`
 
 type Repo struct {
 	pool  *pgxpool.Pool
@@ -38,6 +38,7 @@ type Input struct {
 	BaseURL       string
 	Headers       map[string]string
 	QuotaSettings *QuotaSettings
+	ProxyID       string
 	Enabled       bool
 	UpdateModels  bool
 }
@@ -60,8 +61,8 @@ func (r *Repo) Create(ctx context.Context, in Input) (Account, error) {
 	}
 	persist := func() error {
 		_, err := r.pool.Exec(ctx, `INSERT INTO accounts (`+columns+`)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			acc.Name, acc.ProviderID, credRaw, acc.BaseURL, headersRaw, settingsRaw, acc.Enabled, acc.CreatedAt, acc.UpdatedAt, acc.SortOrder)
+			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11)`,
+			acc.Name, acc.ProviderID, credRaw, acc.BaseURL, headersRaw, settingsRaw, acc.ProxyID, acc.Enabled, acc.CreatedAt, acc.UpdatedAt, acc.SortOrder)
 		return mapWriteErr(err, "account", acc.Name)
 	}
 	if err := cache.WriteThrough(ctx, r.cache, cache.AccountKey(acc.Name), acc, persist); err != nil {
@@ -172,11 +173,11 @@ func (r *Repo) Update(ctx context.Context, in Input) (Account, error) {
 			Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 		}) error {
 			tag, err := exec.Exec(ctx, `UPDATE accounts SET
-				provider_id=$2, credential=$3, base_url=$4, headers=$5, quota_settings=$6, enabled=$7, updated_at=$8
+				provider_id=$2, credential=$3, base_url=$4, headers=$5, quota_settings=$6, proxy_id=NULLIF($7,''), enabled=$8, updated_at=$9
 				WHERE name=$1`,
-				acc.Name, acc.ProviderID, credRaw, acc.BaseURL, headersRaw, settingsRaw, acc.Enabled, acc.UpdatedAt)
+				acc.Name, acc.ProviderID, credRaw, acc.BaseURL, headersRaw, settingsRaw, acc.ProxyID, acc.Enabled, acc.UpdatedAt)
 			if err != nil {
-				return apperr.Wrap(apperr.StorageError, "update account", err)
+				return mapWriteErr(err, "account", acc.Name)
 			}
 			if tag.RowsAffected() == 0 {
 				return apperr.New(apperr.NotFound, fmt.Sprintf("account %q not found", acc.Name))
@@ -401,6 +402,7 @@ func validate(in Input) (Account, error) {
 		BaseURL:       base,
 		Headers:       headers,
 		QuotaSettings: in.QuotaSettings,
+		ProxyID:       strings.TrimSpace(in.ProxyID),
 		Enabled:       in.Enabled,
 	}, nil
 }
@@ -431,8 +433,9 @@ func scan(s scanner) (Account, error) {
 		credRaw     []byte
 		headersRaw  []byte
 		settingsRaw []byte
+		proxyID     *string
 	)
-	if err := s.Scan(&a.Name, &a.ProviderID, &credRaw, &a.BaseURL, &headersRaw, &settingsRaw, &a.Enabled, &a.CreatedAt, &a.UpdatedAt, &a.SortOrder); err != nil {
+	if err := s.Scan(&a.Name, &a.ProviderID, &credRaw, &a.BaseURL, &headersRaw, &settingsRaw, &proxyID, &a.Enabled, &a.CreatedAt, &a.UpdatedAt, &a.SortOrder); err != nil {
 		return Account{}, err
 	}
 	cred, err := credential.Decode(credRaw)
@@ -440,6 +443,9 @@ func scan(s scanner) (Account, error) {
 		return Account{}, fmt.Errorf("account %q: %w", a.Name, err)
 	}
 	a.Credential = cred
+	if proxyID != nil {
+		a.ProxyID = *proxyID
+	}
 	if err := json.Unmarshal(headersRaw, &a.Headers); err != nil {
 		return Account{}, fmt.Errorf("account %q headers: %w", a.Name, err)
 	}
@@ -464,6 +470,9 @@ func mapWriteErr(err error, kind, id string) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return apperr.New(apperr.AlreadyExists, fmt.Sprintf("%s %q already exists", kind, id))
+	}
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return apperr.New(apperr.InvalidRequest, "出口代理不存在")
 	}
 	return apperr.Wrap(apperr.StorageError, "write "+kind, err)
 }

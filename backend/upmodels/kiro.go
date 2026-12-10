@@ -90,7 +90,7 @@ func kiroControlBase(spec provider.Spec, acc account.Account) string {
 	return strings.TrimRight(base, "/")
 }
 
-func (l *Lister) fetchKiro(ctx context.Context, spec provider.Spec, acc account.Account) (Report, error) {
+func (l *Lister) fetchKiro(ctx context.Context, client *http.Client, spec provider.Spec, acc account.Account) (Report, error) {
 	if l.headerSource == nil {
 		return Report{}, apperr.New(apperr.UpstreamUnavailable, "Kiro models require a token header source")
 	}
@@ -158,10 +158,10 @@ func (l *Lister) fetchKiro(ctx context.Context, spec provider.Spec, acc account.
 				req.Header.Set(key, value)
 			}
 			req.Header.Set("Accept", "application/json")
-			resp, err := l.client.Do(req)
+			resp, err := client.Do(req)
 			if err != nil {
 				if !kiroRetryable(err, 0) || attempt == kiroMaxAttempts-1 {
-					return l.kiroStaleOrErr(acc.Name, apperr.Wrap(apperr.UpstreamUnavailable, "Kiro models request failed", err))
+					return l.kiroStaleOrErr(acc.Name, modelsRequestError("Kiro models request failed", err))
 				}
 				continue
 			}

@@ -428,109 +428,170 @@ class _AccountsPageState extends State<AccountsPage> {
     // 副标题显示实际生效的请求地址(覆盖优先,否则提供商默认),比脱敏
     // 密钥更能区分账号;密钥只在编辑弹窗出现
     final effectiveUrl = a.baseUrl.isNotEmpty ? a.baseUrl : spec?.baseUrl ?? '';
+    final dragHandle = dragIndex == null
+        ? null
+        : ReorderableDragStartListener(
+            index: dragIndex,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: Container(
+                width: 28,
+                height: double.infinity,
+                color: Colors.transparent,
+                alignment: Alignment.centerLeft,
+                child: Icon(Icons.drag_indicator, size: 18, color: t.faint),
+              ),
+            ),
+          );
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                a.name,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: t.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ProviderTag(providerVendor(a.providerId)),
+            if (a.proxyId.isNotEmpty && a.egress != null) ...[
+              const SizedBox(width: 6),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: switch (a.egress!.status) {
+                      'node_missing' ||
+                      'core_unavailable' ||
+                      'subscription_missing' => t.dangerSoft,
+                      _ => t.primarySoft,
+                    },
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    a.egress!.summary,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: switch (a.egress!.status) {
+                        'node_missing' ||
+                        'core_unavailable' ||
+                        'subscription_missing' => t.danger,
+                        _ => t.primary,
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            effectiveUrl,
+            if (a.headers.isNotEmpty) '自定义头 ${a.headers.length} 个',
+          ].join('   '),
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: t.faint),
+        ),
+      ],
+    );
+    final quota = QuotaInline(
+      client: widget.client,
+      accountName: a.name,
+      queryable: (spec?.quotaQueryable ?? false) &&
+          (a.quotaSettings?.quotaEnabled ?? true),
+      autoIntervalMinutes: a.quotaSettings?.autoIntervalMinutes ?? 0,
+    );
+    final toggle = _toggling.contains(a.name)
+        ? const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Switch(
+            value: a.enabled,
+            onChanged: (_) => _toggle(a),
+          );
+    final actions = <Widget>[
+      _action(Icons.edit_outlined, '编辑', () => _edit(a, providers), t),
+      _action(Icons.copy_outlined, '拷贝', () => _copy(a, providers), t),
+      if (_testing.contains(a.name))
+        IconButton(
+          tooltip: '检测连通性',
+          visualDensity: VisualDensity.compact,
+          onPressed: null,
+          icon: const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        )
+      else
+        _action(Icons.network_check, '检测连通性', () => _test(a), t),
+      _action(Icons.list_alt, '模型', () => _openModels(a), t),
+      _action(Icons.delete_outline, '删除', () => _delete(a), t),
+    ];
     return HoverCard(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: IntrinsicHeight(
-          child: Row(
-            children: [
-              // 拖拽柄常驻行首(仿 CC Switch 的 GripVertical),弱色不抢眼;
-              // 命中区撑满行高、28 宽——18 图标本身太小,整条左边带都可抓。
-              // 透明底色不能省:无色的 Container 不参与命中测试。
-              if (dragIndex != null)
-                ReorderableDragStartListener(
-                  index: dragIndex,
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.grab,
-                    child: Container(
-                      width: 28,
-                      height: double.infinity,
-                      color: Colors.transparent,
-                      alignment: Alignment.centerLeft,
-                      child: Icon(Icons.drag_indicator, size: 18, color: t.faint),
-                    ),
-                  ),
-                ),
-              ProviderAvatar(providerId: a.providerId),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 760) {
+              return Column(
+                children: [
+                  IntrinsicHeight(
+                    child: Row(
                       children: [
-                        Flexible(
-                          child: Text(
-                            a.name,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: t.ink,
-                            ),
-                          ),
-                        ),
+                        ?dragHandle,
+                        ProviderAvatar(providerId: a.providerId),
+                        const SizedBox(width: 13),
+                        Expanded(child: details),
                         const SizedBox(width: 8),
-                        ProviderTag(providerVendor(a.providerId)),
+                        toggle,
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        effectiveUrl,
-                        if (a.headers.isNotEmpty)
-                          '自定义头 ${a.headers.length} 个',
-                      ].join('   '),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: t.faint),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              // 行内额度摘要(CC Switch 式):提供商声明了内置额度查询才出现,
-              // 加载后自动查询一次;账号配了自动查询间隔则按间隔自刷
-              QuotaInline(
-                client: widget.client,
-                accountName: a.name,
-                queryable: (spec?.quotaQueryable ?? false) &&
-                    (a.quotaSettings?.quotaEnabled ?? true),
-                autoIntervalMinutes: a.quotaSettings?.autoIntervalMinutes ?? 0,
-              ),
-              const SizedBox(width: 16),
-              if (_toggling.contains(a.name))
-                const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                Switch(
-                  value: a.enabled,
-                  onChanged: (_) => _toggle(a),
-                ),
-              // 操作顺序仿 CC Switch:编辑、拷贝、检测、删除;「模型」是 msu
-              // 独有按钮,顺延到第四
-              _action(Icons.edit_outlined, '编辑', () => _edit(a, providers), t),
-              _action(Icons.copy_outlined, '拷贝', () => _copy(a, providers), t),
-              if (_testing.contains(a.name))
-                // 复用 IconButton 占位,确保转圈与按钮同尺寸,避免左右文字抖动。
-                IconButton(
-                  tooltip: '检测连通性',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: null,
-                  icon: const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
                   ),
-                )
-              else
-                _action(Icons.network_check, '检测连通性', () => _test(a), t),
-              _action(Icons.list_alt, '模型', () => _openModels(a), t),
-              _action(Icons.delete_outline, '删除', () => _delete(a), t),
-            ],
-          ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [quota, ...actions],
+                    ),
+                  ),
+                ],
+              );
+            }
+            return IntrinsicHeight(
+              child: Row(
+                children: [
+                  ?dragHandle,
+                  ProviderAvatar(providerId: a.providerId),
+                  const SizedBox(width: 13),
+                  Expanded(child: details),
+                  const SizedBox(width: 8),
+                  quota,
+                  const SizedBox(width: 16),
+                  toggle,
+                  ...actions,
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

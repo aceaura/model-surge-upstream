@@ -32,6 +32,15 @@ func (h handler) testAccount(w http.ResponseWriter, r *http.Request) {
 				Error: "账号引用了未知提供商 " + acc.ProviderID})
 			return
 		}
+		if h.Egress != nil {
+			rt, err := h.Egress.RoundTripper(acc.ProxyID)
+			if err != nil {
+				writeJSON(w, http.StatusOK, modelcheck.Result{Error: err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, modelcheck.ReachabilityWithTransport(r.Context(), acc.EffectiveBaseURL(spec), rt))
+			return
+		}
 		writeJSON(w, http.StatusOK,
 			modelcheck.Reachability(r.Context(), acc.EffectiveBaseURL(spec)))
 		return

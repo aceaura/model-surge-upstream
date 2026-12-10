@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -210,6 +211,58 @@ func TestCreateAndGet(t *testing.T) {
 	}
 	if !got.Enabled {
 		t.Error("enabled should persist")
+	}
+}
+
+func TestProxyIDRoundTripClearAndCacheProjection(t *testing.T) {
+	backend := testenv.RedisRequired(t)
+	store := testenv.Store(t)
+	repo := NewRepo(store.Pool(), cache.New(backend, time.Minute))
+	ctx := context.Background()
+	_, err := repo.pool.Exec(ctx, `INSERT INTO proxy_profiles (id,name,kind,scheme,host,port) VALUES ('px-account','office','fixed','http','127.0.0.1',7890)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := input("kimi-proxy", "kimi.global.subscribe.coding")
+	in.ProxyID = "px-account"
+	created, err := repo.Create(ctx, in)
+	if err != nil || created.ProxyID != "px-account" {
+		t.Fatalf("create proxy binding=%+v err=%v", created, err)
+	}
+	key := cache.AccountKey(created.Name)
+	assertCachedProxy := func(want string) {
+		t.Helper()
+		raw, err := backend.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cached Account
+		if err := json.Unmarshal(raw, &cached); err != nil || cached.ProxyID != want {
+			t.Fatalf("cached proxy_id=%q want=%q err=%v", cached.ProxyID, want, err)
+		}
+	}
+	assertCachedProxy("px-account")
+	got, err := repo.Get(ctx, created.Name)
+	if err != nil || got.ProxyID != "px-account" {
+		t.Fatalf("read proxy binding=%+v err=%v", got, err)
+	}
+	in.ProxyID = ""
+	updated, err := repo.Update(ctx, in)
+	if err != nil || updated.ProxyID != "" {
+		t.Fatalf("clear proxy binding=%+v err=%v", updated, err)
+	}
+	assertCachedProxy("")
+	got, err = repo.Get(ctx, created.Name)
+	if err != nil || got.ProxyID != "" {
+		t.Fatalf("cleared proxy binding=%+v err=%v", got, err)
+	}
+	missing := input("missing-proxy", "kimi.global.subscribe.coding")
+	missing.ProxyID = "px-does-not-exist"
+	if _, err := repo.Create(ctx, missing); err == nil {
+		t.Fatal("database accepted an unknown proxy_id")
+	}
+	if _, err := repo.Get(ctx, missing.Name); !apperr.Is(err, apperr.NotFound) {
+		t.Fatalf("failed foreign-key create persisted account: %v", err)
 	}
 }
 

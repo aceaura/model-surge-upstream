@@ -45,11 +45,15 @@ func (h *Handler) doWithRetry(
 	build func(map[string]string) (*http.Request, error),
 	target resolve.ResolvedTarget,
 ) (*http.Response, error) {
+	client, err := h.clientFor(target)
+	if err != nil {
+		return nil, err
+	}
 	ctx := first.Context()
 	attempts := target.RetryAttempts()
 	up := first
 	for attempt := 1; ; attempt++ {
-		resp, err := h.client.Do(up)
+		resp, err := client.Do(up)
 		if err != nil {
 			if attempt >= attempts || !retryableTransportError(ctx, err) {
 				return nil, err
@@ -91,7 +95,7 @@ func (h *Handler) doWithRetry(
 // retryableTransportError 排除客户端取消、请求校验与确定性 TLS/DNS 错误；
 // 其余响应头前的连接/超时失败按瞬时故障重试。
 func retryableTransportError(ctx context.Context, err error) bool {
-	if err == nil || ctx.Err() != nil || apperr.Is(err, apperr.InvalidRequest) {
+	if err == nil || ctx.Err() != nil || apperr.Is(err, apperr.InvalidRequest) || apperr.Is(err, apperr.EgressUnavailable) {
 		return false
 	}
 	var verify *tls.CertificateVerificationError

@@ -75,11 +75,11 @@ func (c *kimiAccessCache) drop(accountName string) {
 // appendKimiMonthly 对配了网页会话 refresh_token 的 kimi 账号追加「本月」
 // 计量(会员月总额度)。查询失败只记日志不拖垮主报告——5 小时/7 天窗来自
 // API key 链路,月度是增强项;令牌失效时主链路不应跟着黑屏。
-func (q *Quota) appendKimiMonthly(ctx context.Context, spec provider.Spec, acc account.Account, report *Report) {
+func (q *Quota) appendKimiMonthly(ctx context.Context, client *http.Client, spec provider.Spec, acc account.Account, report *Report) {
 	if spec.ID != "kimi.global.subscribe.coding" || acc.Credential.WebRefreshToken == "" {
 		return
 	}
-	m, err := q.kimiMonthlyMeter(ctx, acc)
+	m, err := q.kimiMonthlyMeter(ctx, client, acc)
 	if err != nil {
 		// account= 键值形态:日志页账号筛选能命中此行。
 		ringlog.Push("warn", "misc", fmt.Sprintf("kimi monthly quota account=%s failed: %v", acc.Name, err))
@@ -92,8 +92,8 @@ func (q *Quota) appendKimiMonthly(ctx context.Context, spec provider.Spec, acc a
 	report.Meters = append(report.Meters, *m)
 }
 
-func (q *Quota) kimiMonthlyMeter(ctx context.Context, acc account.Account) (*Meter, error) {
-	token, err := q.kimiAccessToken(ctx, acc)
+func (q *Quota) kimiMonthlyMeter(ctx context.Context, client *http.Client, acc account.Account) (*Meter, error) {
+	token, err := q.kimiAccessToken(ctx, client, acc)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (q *Quota) kimiMonthlyMeter(ctx context.Context, acc account.Account) (*Met
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := q.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("subscription stats request: %w", err)
 	}
@@ -153,7 +153,7 @@ func kimiMonthlyMeterOf(payload map[string]any) *Meter {
 	return m
 }
 
-func (q *Quota) kimiAccessToken(ctx context.Context, acc account.Account) (string, error) {
+func (q *Quota) kimiAccessToken(ctx context.Context, client *http.Client, acc account.Account) (string, error) {
 	if t, ok := q.kimiTokens.get(acc.Name); ok {
 		return t, nil
 	}
@@ -167,7 +167,7 @@ func (q *Quota) kimiAccessToken(ctx context.Context, acc account.Account) (strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := q.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("refresh web token: %w", err)
 	}
@@ -229,7 +229,7 @@ func mapOf(m map[string]any, keys ...string) (map[string]any, bool) {
 // kimiUsagesMeters 查 For Coding 的 5 小时/7 天窗口:GET {base}/v1/usages,
 // API key 走 Bearer 认证(规格声明的 anthropic_key 形态只适用推理端点)。
 // 会员月总额度不在这条链上,由 appendKimiMonthly 另补。
-func kimiUsagesMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error) {
+func kimiUsagesMeters(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(acc.EffectiveBaseURL(spec), "/")+"/v1/usages", nil)
 	if err != nil {
@@ -238,7 +238,7 @@ func kimiUsagesMeters(ctx context.Context, q *Quota, spec provider.Spec, acc acc
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+acc.Credential.APIKey)
 
-	body, _, err := q.do(req)
+	body, _, err := q.do(client, req)
 	if err != nil {
 		return nil, err
 	}

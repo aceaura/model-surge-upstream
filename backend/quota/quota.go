@@ -63,9 +63,16 @@ type entry struct {
 	expires time.Time
 }
 
+// Egress 按账号出口选择可复用的上游 Transport。由 egress.Pool 实现，
+// 局部接口避免额度包依赖出口子系统。
+type Egress interface {
+	RoundTripper(proxyID string) (http.RoundTripper, error)
+}
+
 type Quota struct {
 	accounts Accounts
 	client   *http.Client
+	egress   Egress
 	ttl      time.Duration
 	tokens   TokenSource
 
@@ -77,17 +84,46 @@ type Quota struct {
 	cached map[string]entry
 }
 
-func New(accounts Accounts, ttl time.Duration) *Quota {
+// New 的可选 Egress 保持既有调用与测试装配兼容；未注入时沿用原直连 client。
+func New(accounts Accounts, ttl time.Duration, egress ...Egress) *Quota {
+	var selected Egress
+	if len(egress) > 0 {
+		selected = egress[0]
+	}
 	return &Quota{
 		accounts: accounts,
 		client:   &http.Client{Timeout: requestTimeout},
+		egress:   selected,
 		ttl:      ttl,
 		cached:   map[string]entry{},
 	}
 }
 
-// SetClient 供测试注入桩上游。
+// SetClient 供测试注入桩上游；生产请求期不改写这个共享基础 client。
 func (q *Quota) SetClient(c *http.Client) { q.client = c }
+
+// clientFor 为一次额度查询固定账号出口。只浅拷贝基础 client，绝不在请求期
+// 替换共享 client 的 Transport，因此并发账号不会串用出口。
+func (q *Quota) clientFor(acc account.Account) (*http.Client, error) {
+	return q.clientForProxy(acc.ProxyID)
+}
+
+func (q *Quota) clientForProxy(proxyID string) (*http.Client, error) {
+	if q.egress == nil {
+		return q.client, nil
+	}
+	rt, err := q.egress.RoundTripper(proxyID)
+	if err != nil {
+		return nil, err
+	}
+	base := q.client
+	if base == nil {
+		base = &http.Client{Timeout: requestTimeout}
+	}
+	client := *base
+	client.Transport = rt
+	return &client, nil
+}
 
 // SetTokenSource 接线刷新型凭据的 access_token 来源(oauth.Manager),
 // kiro 的内置查询在执行前经它续期。
@@ -118,9 +154,14 @@ func (q *Quota) Query(ctx context.Context, accountName string) (Report, error) {
 
 	var report Report
 	if fn, ok := builtinQuotas[acc.ProviderID]; ok {
+		// 一次查询从头到尾使用同一局部 client，包括令牌续期后的重试与分页。
+		client, err := q.clientFor(acc)
+		if err != nil {
+			return Report{}, err
+		}
 		// 内置实现按供应商整合在代码内(见 builtin.go);kimi 的会员月度
 		// 额度由 appendKimiMonthly 在内置结果上另补。
-		meters, err := fn(ctx, q, spec, acc)
+		meters, err := fn(ctx, q, client, spec, acc)
 		if err != nil {
 			return Report{}, err
 		}
@@ -128,11 +169,11 @@ func (q *Quota) Query(ctx context.Context, accountName string) (Report, error) {
 			meters = []Meter{}
 		}
 		report = Report{Account: acc.Name, Queryable: true, Meters: meters, At: time.Now().UTC()}
+		q.appendKimiMonthly(ctx, client, spec, acc, &report)
 	} else {
 		// 不可查询是一种正常答案，不是错误。
 		report = Report{Account: acc.Name, Queryable: false, Meters: []Meter{}, At: time.Now().UTC()}
 	}
-	q.appendKimiMonthly(ctx, spec, acc, &report)
 	q.store(accountName, report)
 	return report, nil
 }

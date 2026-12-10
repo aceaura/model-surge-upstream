@@ -34,6 +34,7 @@ type Supervisor struct {
 	resolver    Resolver
 	sink        UsageSink
 	invalidator Invalidator
+	egress      Egress
 
 	mu       sync.Mutex
 	srv      *http.Server
@@ -44,6 +45,11 @@ type Supervisor struct {
 // 不刷新重试,原样透传。
 func NewSupervisor(resolver Resolver, sink UsageSink, invalidator Invalidator) *Supervisor {
 	return &Supervisor{resolver: resolver, sink: sink, invalidator: invalidator}
+}
+
+func (s *Supervisor) WithEgress(v Egress) *Supervisor {
+	s.egress = v
+	return s
 }
 
 // Apply 使一份配置生效。密钥为空 = 关闭转发面；配置与当前一致 = 无操作，
@@ -90,7 +96,7 @@ func (s *Supervisor) Apply(settings proxysettings.Settings) error {
 // serveLocked 在已绑定的监听上起服务并记录为当前配置。
 func (s *Supervisor) serveLocked(ln net.Listener, settings proxysettings.Settings) {
 	srv := &http.Server{
-		Handler:           NewHandler(settings.APIKey, s.resolver, s.sink).WithInvalidator(s.invalidator),
+		Handler:           NewHandler(settings.APIKey, s.resolver, s.sink).WithInvalidator(s.invalidator).WithEgress(s.egress),
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 	go func() {

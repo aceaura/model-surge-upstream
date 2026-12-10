@@ -14,7 +14,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/kiro"
 )
 
-func (m *Manager) refreshKiro(ctx context.Context, acc account.Account, f *flight) (string, error) {
+func (m *Manager) refreshKiro(ctx context.Context, client *http.Client, acc account.Account, f *flight) (string, error) {
 	cred := acc.Credential
 	if err := cred.Validate(); err != nil {
 		return "", err
@@ -40,7 +40,7 @@ func (m *Manager) refreshKiro(ctx context.Context, acc account.Account, f *fligh
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", kiro.IDEUserAgentFor(acc.Name))
-	resp, err := m.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("kiro: refresh request failed: %w", err)
 	}

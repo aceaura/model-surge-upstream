@@ -17,9 +17,10 @@ import (
 
 const bodyLimit = 64 * 1024
 
-// builtinQuery 某 provider 的内置额度查询。认不出的字段不猜;
+// builtinQuery 某 provider 的内置额度查询。client 已由 Query 按账号出口构造，
+// 所有分页与附加查询必须沿用这一实例。认不出的字段不猜;
 // 响应无可识别字段时按供应商契约返回空列表或 QuotaUnavailable。
-type builtinQuery func(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error)
+type builtinQuery func(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error)
 
 var builtinQuotas = map[string]builtinQuery{
 	"bailian.cn.subscribe.token-plan": bailianMeters,
@@ -30,11 +31,12 @@ var builtinQuotas = map[string]builtinQuery{
 	"opencode.global.subscribe.go":    opencodeGoMeters,
 }
 
-// do 执行一次上游请求并读出响应体:传输错误与非 2xx 归一为 QuotaUnavailable。
-func (q *Quota) do(req *http.Request) ([]byte, http.Header, error) {
-	resp, err := q.client.Do(req)
+// do 执行一次上游请求并读出响应体:传输错误与非 2xx 归一为 QuotaUnavailable；
+// 出口失败保留 egress_unavailable，不能被包装成普通上游故障。
+func (q *Quota) do(client *http.Client, req *http.Request) ([]byte, http.Header, error) {
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, nil, apperr.Wrap(apperr.QuotaUnavailable, "quota request failed", err)
+		return nil, nil, quotaRequestError("quota request failed", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit))
@@ -46,6 +48,13 @@ func (q *Quota) do(req *http.Request) ([]byte, http.Header, error) {
 			fmt.Sprintf("upstream quota query returned %d", resp.StatusCode))
 	}
 	return body, resp.Header, nil
+}
+
+func quotaRequestError(message string, err error) error {
+	if apperr.Is(err, apperr.EgressUnavailable) {
+		return err
+	}
+	return apperr.Wrap(apperr.QuotaUnavailable, message, err)
 }
 
 // parseRateLimitMeters 读取滚动速率窗口。这些维度只出现在响应头里，

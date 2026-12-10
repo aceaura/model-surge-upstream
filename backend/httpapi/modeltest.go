@@ -64,7 +64,8 @@ func (h handler) probeModel(ctx context.Context, m model.Model, acc account.Acco
 				return modelcheck.Result{}, err
 			}
 		}
-		result := modelcheck.Check(ctx, resolve.ResolvedTarget{
+		target := resolve.ResolvedTarget{
+			ProxyID:     acc.ProxyID,
 			ModelID:     m.ID,
 			Account:     acc.Name,
 			ProviderID:  spec.ID,
@@ -73,7 +74,17 @@ func (h handler) probeModel(ctx context.Context, m model.Model, acc account.Acco
 			NativeModel: m.NativeModel,
 			Headers:     headers,
 			Strip:       m.Strip,
-		})
+		}
+		var result modelcheck.Result
+		if h.Egress != nil {
+			rt, egressErr := h.Egress.RoundTripper(acc.ProxyID)
+			if egressErr != nil {
+				return modelcheck.Result{Error: egressErr.Error()}, nil
+			}
+			result = modelcheck.CheckWithTransport(ctx, target, rt)
+		} else {
+			result = modelcheck.Check(ctx, target)
+		}
 		if isKiro && result.StatusCode == http.StatusForbidden && attempt == 0 && h.OAuth != nil {
 			token := ""
 			for name, value := range headers {
@@ -85,7 +96,7 @@ func (h handler) probeModel(ctx context.Context, m model.Model, acc account.Acco
 			h.OAuth.Invalidate(acc.Name, token)
 			continue
 		}
-		if isKiro && result.Error != "" {
+		if isKiro && result.Error != "" && !strings.Contains(result.Error, "出口代理 ") {
 			result.Error = fmt.Sprintf("Kiro upstream probe failed (HTTP %d)", result.StatusCode)
 		}
 		return result, nil

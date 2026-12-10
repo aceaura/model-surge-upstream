@@ -15,7 +15,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/resolve"
 )
 
-func opencodeGoMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error) {
+func opencodeGoMeters(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(acc.EffectiveBaseURL(spec), "/")+"/v1/usage", nil)
 	if err != nil {
@@ -26,7 +26,7 @@ func opencodeGoMeters(ctx context.Context, q *Quota, spec provider.Spec, acc acc
 	}
 	provider.ApplyRequestHeaders(spec.ID, "", acc.Name, "", req.Header)
 	req.Header.Set("Accept", "application/json")
-	body, header, err := q.do(req)
+	body, header, err := q.do(client, req)
 	if err != nil {
 		return nil, err
 	}

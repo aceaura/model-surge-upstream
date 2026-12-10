@@ -405,6 +405,139 @@ void main() {
     expect(msgs[0].attachments.single.data, 'aGVsbG8=');
     expect(msgs[1].attachments, isEmpty, reason: '老响应无 attachments 字段');
   });
+  test('egress fixed proxy update preserves or explicitly clears password', () async {
+    final sent = <Map<String, dynamic>>[];
+    final client = clientReturning(
+      200,
+      jsonEncode({
+        'proxy': {'id': 'px_1', 'name': '办公专线', 'kind': 'fixed'},
+      }),
+      inspect: (request) =>
+          sent.add(jsonDecode(request.body) as Map<String, dynamic>),
+    );
+    await client.updateEgressProxy(
+      'px_1',
+      kind: 'fixed',
+      name: '办公专线',
+      host: 'host.docker.internal',
+      port: 7890,
+    );
+    await client.updateEgressProxy(
+      'px_1',
+      kind: 'fixed',
+      name: '办公专线',
+      host: 'host.docker.internal',
+      port: 7890,
+      password: '',
+    );
+    expect(sent[0].containsKey('password'), isFalse);
+    expect(sent[1].containsKey('password'), isTrue);
+    expect(sent[1]['password'], '');
+    expect(sent[1]['kind'], 'fixed');
+    expect(sent[1]['port'], 7890);
+  });
+
+  test('egress draft test and node query follow the admin contract', () async {
+    final requests = <http.Request>[];
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        if (request.url.path.endsWith('/proxy-test')) {
+          return http.Response(
+            '{"ok":true,"latency_ms":42,"error":""}',
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'nodes': [
+              {'name': '香港 01', 'type': 'Shadowsocks', 'added': false},
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    final test = await client.testEgressProxyDraft(
+      draft: const {
+        'kind': 'fixed',
+        'name': 'draft',
+        'scheme': 'socks5h',
+        'host': 'proxy.local',
+        'port': 1080,
+        'password': '',
+      },
+      fallbackId: 'px_1',
+    );
+    expect(test.ok, isTrue);
+    expect(test.latencyMs, 42);
+    final draftBody =
+        jsonDecode(requests.single.body) as Map<String, dynamic>;
+    expect(draftBody['fallback_id'], 'px_1');
+    expect(draftBody['draft'], isA<Map<String, dynamic>>());
+
+    requests.clear();
+    final nodes = await client.listEgressNodes(
+      'sub/a',
+      q: '香港 + 01',
+      type: 'Shadowsocks',
+    );
+    expect(requests.single.url.pathSegments, [
+      'admin',
+      'egress',
+      'subscriptions',
+      'sub/a',
+      'nodes',
+    ]);
+    expect(requests.single.url.queryParameters['q'], '香港 + 01');
+    expect(requests.single.url.queryParameters['type'], 'Shadowsocks');
+    expect(nodes.single.name, '香港 01');
+  });
+
+  test('egress delete conflict parses refs as InUseException', () async {
+    final client = clientReturning(
+      409,
+      jsonEncode({
+        'error': {
+          'code': 'in_use',
+          'message': '出口代理仍被引用',
+          'refs': ['kimi-1', '团队/备用'],
+        },
+      }),
+    );
+    try {
+      await client.deleteEgressProxy('px_1');
+      fail('expected InUseException');
+    } on InUseException catch (e) {
+      expect(e.status, 409);
+      expect(e.code, 'in_use');
+      expect(e.refs, ['kimi-1', '团队/备用']);
+    }
+  });
+
+  test('account egress view round-trips proxy_id without secrets', () {
+    final account = Account.fromJson(const {
+      'name': 'kimi-1',
+      'provider_id': 'kimi',
+      'enabled': true,
+      'proxy_id': 'px_1',
+      'egress': {
+        'name': '香港 01',
+        'kind': 'subscription',
+        'summary': '主订阅 · 香港 01',
+        'status': 'node_missing',
+      },
+    });
+    expect(account.proxyId, 'px_1');
+    expect(account.egress!.summary, '主订阅 · 香港 01');
+    expect(account.egress!.status, 'node_missing');
+    expect(account.toJson()['proxy_id'], 'px_1');
+    expect(account.toJson().containsKey('password'), isFalse);
+    expect(account.toJson().containsKey('url'), isFalse);
+  });
 }
 
 /// HttpExceptionStub 模拟传输层失败。

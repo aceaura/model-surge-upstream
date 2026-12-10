@@ -44,6 +44,7 @@ type Account struct {
 	Headers map[string]string `json:"headers"`
 	// QuotaSettings 为 nil 表示未配置查询节奏(不自动刷、停止间隔走默认)。
 	QuotaSettings *QuotaSettings `json:"quota_settings,omitempty"`
+	ProxyID       string         `json:"proxy_id"`
 	Enabled       bool           `json:"enabled"`
 	// SortOrder 账号页拖拽排序序号,小者在前;并列回落 name 序。
 	// 不进管理面视图:列表数组顺序即顺序,单账号读取无需暴露它。
@@ -60,6 +61,7 @@ type View struct {
 	BaseURL       string              `json:"base_url"`
 	Headers       map[string]string   `json:"headers"`
 	QuotaSettings *QuotaSettings      `json:"quota_settings,omitempty"`
+	ProxyID       string              `json:"proxy_id"`
 	Enabled       bool                `json:"enabled"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
@@ -73,6 +75,7 @@ func (a Account) View() View {
 		BaseURL:       a.BaseURL,
 		Headers:       a.Headers,
 		QuotaSettings: a.QuotaSettings,
+		ProxyID:       a.ProxyID,
 		Enabled:       a.Enabled,
 		CreatedAt:     a.CreatedAt,
 		UpdatedAt:     a.UpdatedAt,

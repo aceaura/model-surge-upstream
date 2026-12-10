@@ -34,16 +34,26 @@ const (
 
 var errBailianNotLogined = apperr.New(apperr.QuotaUnavailable, bailianLoginHint)
 
-// 认证失败不能写入账号，成功必须包含真实额度验证。
+// 认证失败不能写入账号，成功必须包含真实额度验证。旧入口用于未绑定出口的
+// 调用方；创建/编辑表单携带 proxy_id 时应调 VerifyBailianWithProxy。
 func (q *Quota) VerifyBailian(ctx context.Context, cred credential.Credential) (credential.Credential, error) {
+	return q.VerifyBailianWithProxy(ctx, cred, "")
+}
+
+// VerifyBailianWithProxy 在账号落库前按表单 proxy_id 选择出口；空串为直连。
+func (q *Quota) VerifyBailianWithProxy(ctx context.Context, cred credential.Credential, proxyID string) (credential.Credential, error) {
 	if cred.Kind != provider.CredAPIKey || cred.Validate() != nil {
 		return credential.Credential{}, apperr.New(apperr.InvalidCredential, "百炼验证需要推理 API Key 和完整 AccessKey ID/Secret")
 	}
-	token, err := q.mintBailian(ctx, cred)
+	client, err := q.clientForProxy(proxyID)
 	if err != nil {
 		return credential.Credential{}, err
 	}
-	if _, err := q.bailianQuota(ctx, token); err != nil {
+	token, err := q.mintBailian(ctx, client, cred)
+	if err != nil {
+		return credential.Credential{}, err
+	}
+	if _, err := q.bailianQuota(ctx, client, token); err != nil {
 		return credential.Credential{}, err
 	}
 	cred.ConsoleAccessToken = token
@@ -52,7 +62,7 @@ func (q *Quota) VerifyBailian(ctx context.Context, cred credential.Credential) (
 }
 
 // 锁内重读凭据，避免重复续期已被其他查询轮换的 Token。
-func bailianMeters(ctx context.Context, q *Quota, _ provider.Spec, acc account.Account) ([]Meter, error) {
+func bailianMeters(ctx context.Context, q *Quota, client *http.Client, _ provider.Spec, acc account.Account) ([]Meter, error) {
 	q.bailianMu.Lock()
 	defer q.bailianMu.Unlock()
 	var err error
@@ -65,16 +75,16 @@ func bailianMeters(ctx context.Context, q *Quota, _ provider.Spec, acc account.A
 	}
 	cred := acc.Credential
 	if token := strings.TrimSpace(cred.ConsoleAccessToken); token != "" {
-		meters, err := q.bailianQuota(ctx, token)
+		meters, err := q.bailianQuota(ctx, client, token)
 		if !errors.Is(err, errBailianNotLogined) {
 			return meters, err
 		}
 	}
 	// Missing or rejected token: mint once, then retry the whole triple once.
-	token, err := q.mintBailian(ctx, cred)
+	token, err := q.mintBailian(ctx, client, cred)
 	var meters []Meter
 	if err == nil {
-		meters, err = q.bailianQuota(ctx, token)
+		meters, err = q.bailianQuota(ctx, client, token)
 	}
 	if err != nil {
 		cred.ConsoleAccessToken = ""
@@ -95,10 +105,10 @@ func bailianMeters(ctx context.Context, q *Quota, _ provider.Spec, acc account.A
 	return meters, nil
 }
 
-func (q *Quota) bailianQuota(ctx context.Context, token string) ([]Meter, error) {
+func (q *Quota) bailianQuota(ctx context.Context, client *http.Client, token string) ([]Meter, error) {
 	payloads := make([]any, 3)
 	for i, api := range []string{"usage", "subscription", "quota-config"} {
-		p, err := q.bailianCall(ctx, token, api)
+		p, err := q.bailianCall(ctx, client, token, api)
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +143,7 @@ func bailianSHA256(s string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-func (q *Quota) mintBailian(ctx context.Context, cred credential.Credential) (string, error) {
+func (q *Quota) mintBailian(ctx context.Context, client *http.Client, cred credential.Credential) (string, error) {
 	cred.BailianAccessKeyID = strings.TrimSpace(cred.BailianAccessKeyID)
 	cred.BailianAccessKeySecret = strings.TrimSpace(cred.BailianAccessKeySecret)
 	if cred.BailianAccessKeyID == "" || cred.BailianAccessKeySecret == "" {
@@ -145,7 +155,7 @@ func (q *Quota) mintBailian(ctx context.Context, cred credential.Credential) (st
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, bailianMintURL, nil)
 	signBailian(req, cred, time.Now().UTC().Format("2006-01-02T15:04:05Z"), hex.EncodeToString(random[:]))
-	raw, err := q.bailianDo(req)
+	raw, err := q.bailianDo(client, req)
 	if err != nil {
 		return "", err
 	}
@@ -161,15 +171,19 @@ func (q *Quota) mintBailian(ctx context.Context, cred credential.Credential) (st
 	return strings.TrimSpace(reply.Token), nil
 }
 
-// 禁止重定向并隐藏上游错误，避免泄露签名头或凭据。
-func (q *Quota) bailianDo(req *http.Request) ([]byte, error) {
-	client := *q.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if client.Timeout == 0 || client.Timeout > requestTimeout {
-		client.Timeout = requestTimeout
+// 禁止重定向并隐藏上游错误，避免泄露签名头或凭据。只修改传入 client 的
+// 局部浅拷贝，出口 Transport 与共享基础 client 均不变。
+func (q *Quota) bailianDo(client *http.Client, req *http.Request) ([]byte, error) {
+	local := *client
+	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if local.Timeout == 0 || local.Timeout > requestTimeout {
+		local.Timeout = requestTimeout
 	}
-	resp, err := client.Do(req)
+	resp, err := local.Do(req)
 	if err != nil {
+		if apperr.Is(err, apperr.EgressUnavailable) {
+			return nil, err
+		}
 		return nil, apperr.New(apperr.QuotaUnavailable, "百炼认证或额度请求失败，请重试")
 	}
 	defer resp.Body.Close()
@@ -189,7 +203,7 @@ func (q *Quota) bailianDo(req *http.Request) ([]byte, error) {
 // bailianCall 调一个逻辑接口并拆双层信封:外层 data.success 与内层
 // DataV2.data.success/code 任一不成都算失败。响应任何层级出现
 // NotLogined 说明控制台登录态失效,返回重新登录指引。
-func (q *Quota) bailianCall(ctx context.Context, token, api string) (any, error) {
+func (q *Quota) bailianCall(ctx context.Context, client *http.Client, token, api string) (any, error) {
 	u := bailianConsoleURL + "?action=BroadScopeAspnGateway&api=" + bailianAPIPrefix + api + "&product=sfm_bailian"
 	body := "params=%7B%22Api%22%3A%22" + bailianAPIPrefix + api + "%22%2C%22V%22%3A%221.0%22%2C%22Data%22%3A%7B%22cornerstoneParam%22%3A%7B%22protocol%22%3A%22V2%22%2C%22console%22%3A%22ONE_CONSOLE%22%2C%22productCode%22%3A%22p_efm%22%2C%22switchUserType%22%3A3%2C%22consoleSite%22%3A%22BAILIAN_ALIYUN%22%7D%7D%7D&region=cn-beijing"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(body))
@@ -199,7 +213,7 @@ func (q *Quota) bailianCall(ctx context.Context, token, api string) (any, error)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	raw, err := q.bailianDo(req)
+	raw, err := q.bailianDo(client, req)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,8 @@ import 'models.dart';
 import 'pages/accounts_page.dart';
 import 'pages/all_models_page.dart';
 import 'pages/chat_page.dart';
+import 'pages/egress_proxies_page.dart';
+import 'pages/egress_subscriptions_page.dart';
 import 'pages/logs_page.dart';
 import 'pages/providers_page.dart';
 import 'pages/settings_hub_page.dart';
@@ -55,9 +57,13 @@ class AdminApp extends StatelessWidget {
 /// 应用外壳:左侧固定侧边栏(品牌头 + 分组导航 + 底部连接信息),右侧页面区。
 /// 未完成初始配置时整页显示连接设置(无侧栏)。
 class AdminShell extends StatefulWidget {
-  const AdminShell({super.key, this.store});
+  const AdminShell({super.key, this.store, ApiClient? client})
+    : _injectedClient = client;
 
   final SettingsStore? store;
+
+  /// Widget 测试注入；生产路径仍按连接设置创建客户端。
+  final ApiClient? _injectedClient;
 
   @override
   State<AdminShell> createState() => _AdminShellState();
@@ -88,7 +94,9 @@ class _AdminShellState extends State<AdminShell> {
     if (!mounted) return;
     setState(() {
       _settings = settings;
-      _client = settings.complete ? _clientFor(settings) : null;
+      _client = settings.complete
+          ? (widget._injectedClient ?? _clientFor(settings))
+          : null;
     });
   }
 
@@ -188,6 +196,27 @@ class _AdminShellState extends State<AdminShell> {
         () => ProvidersPage(client: client, onOpenSettings: _openSettings),
       ),
       _NavItem(
+        'egress_proxies',
+        Icons.alt_route_outlined,
+        '出口代理',
+        () => EgressProxiesPage(
+          client: client,
+          onOpenSettings: _openSettings,
+          onOpenSubscriptions: () => _onNav('egress_subs'),
+          active: _page == 'egress_proxies',
+        ),
+      ),
+      _NavItem(
+        'egress_subs',
+        Icons.cloud_sync_outlined,
+        '代理订阅',
+        () => EgressSubscriptionsPage(
+          client: client,
+          onOpenSettings: _openSettings,
+          active: _page == 'egress_subs',
+        ),
+      ),
+      _NavItem(
         'chat',
         Icons.chat_bubble_outline_rounded,
         '对话',
@@ -232,7 +261,8 @@ class _AdminShellState extends State<AdminShell> {
     ];
     final groups = [
       _NavGroup('管理', items.sublist(0, 3)),
-      _NavGroup('系统', items.sublist(3)),
+      _NavGroup('网络', items.sublist(3, 5)),
+      _NavGroup('系统', items.sublist(5)),
     ];
     final cur = items.firstWhere((i) => i.id == _page, orElse: () => items[0]);
     final contentBg = Theme.of(context).brightness == Brightness.light

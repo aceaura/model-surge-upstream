@@ -10,6 +10,49 @@ CREATE TABLE IF NOT EXISTS accounts (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS proxy_subscriptions (
+    id               TEXT PRIMARY KEY,
+    name             TEXT        NOT NULL UNIQUE,
+    url              TEXT        NOT NULL,
+    auto_update      BOOLEAN     NOT NULL DEFAULT TRUE,
+    interval_minutes INTEGER     NOT NULL DEFAULT 1440 CHECK (interval_minutes BETWEEN 30 AND 10080),
+    node_count       INTEGER     NOT NULL DEFAULT 0,
+    updated_ok_at    TIMESTAMPTZ,
+    last_error       TEXT        NOT NULL DEFAULT '',
+    last_error_at    TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS proxy_profiles (
+    id              TEXT PRIMARY KEY,
+    name            TEXT        NOT NULL UNIQUE,
+    kind            TEXT        NOT NULL CHECK (kind IN ('fixed', 'subscription')),
+    scheme          TEXT        NOT NULL DEFAULT '',
+    host            TEXT        NOT NULL DEFAULT '',
+    port            INTEGER     NOT NULL DEFAULT 0,
+    username        TEXT        NOT NULL DEFAULT '',
+    password        TEXT        NOT NULL DEFAULT '',
+    subscription_id TEXT        REFERENCES proxy_subscriptions(id) ON DELETE RESTRICT,
+    node_name       TEXT        NOT NULL DEFAULT '',
+    listen_port     INTEGER     UNIQUE,
+    last_test       JSONB,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT proxy_profiles_kind_shape CHECK (
+        (kind = 'fixed' AND subscription_id IS NULL AND listen_port IS NULL
+            AND scheme IN ('http','https','socks5','socks5h') AND host <> '' AND port BETWEEN 1 AND 65535)
+     OR (kind = 'subscription' AND subscription_id IS NOT NULL AND node_name <> '' AND listen_port IS NOT NULL)
+    )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS proxy_profiles_sub_node_idx
+    ON proxy_profiles (subscription_id, node_name) WHERE kind = 'subscription';
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS proxy_id TEXT
+    REFERENCES proxy_profiles(id) ON DELETE RESTRICT;
+CREATE INDEX IF NOT EXISTS accounts_proxy_idx ON accounts (proxy_id);
+
 -- 已存在的库补列:CREATE TABLE IF NOT EXISTS 不会改旧表结构。
 -- quota_settings 承载账号级额度查询节奏(auto_interval_minutes/
 -- stop_interval_minutes);查询本身走 provider 的 Go 内置实现,'{}' 即未配置。

@@ -12,6 +12,7 @@ type errorBody struct {
 	Code    apperr.Code `json:"code"`
 	Message string      `json:"message"`
 	Status  int         `json:"status"`
+	Refs    []string    `json:"refs,omitempty"`
 }
 
 type errorEnvelope struct {
@@ -22,6 +23,7 @@ var statusByCode = map[apperr.Code]int{
 	apperr.Unauthorized:        http.StatusUnauthorized,
 	apperr.NotFound:            http.StatusNotFound,
 	apperr.AlreadyExists:       http.StatusConflict,
+	apperr.InUse:               http.StatusConflict,
 	apperr.AccountDisabled:     http.StatusConflict,
 	apperr.ModelDisabled:       http.StatusConflict,
 	apperr.InvalidProvider:     http.StatusBadRequest,
@@ -32,6 +34,7 @@ var statusByCode = map[apperr.Code]int{
 	apperr.QuotaUnavailable:    http.StatusBadGateway,
 	apperr.UpstreamUnavailable: http.StatusBadGateway,
 	apperr.UpstreamTimeout:     http.StatusGatewayTimeout,
+	apperr.EgressUnavailable:   http.StatusBadGateway,
 	apperr.StorageError:        http.StatusInternalServerError,
 }
 
@@ -56,10 +59,12 @@ func writeError(w http.ResponseWriter, err error) {
 
 	message := "internal error"
 	var domain *apperr.Error
+	var refs []string
 	if errors.As(err, &domain) {
 		message = domain.Message
+		refs = domain.Refs
 	}
-	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code, Message: message, Status: status}})
+	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code, Message: message, Status: status, Refs: refs}})
 }
 
 func writeCode(w http.ResponseWriter, code apperr.Code, message string) {

@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,12 +17,25 @@ type Config struct {
 	Listen    string
 	CacheTTL  time.Duration
 	QuotaTTL  time.Duration
+
+	EgressTestURL        string
+	MihomoBin            string
+	EgressDir            string
+	EgressControllerPort int
+	EgressPortMin        int
+	EgressPortMax        int
 }
 
 const (
-	defaultListen   = ":12344"
-	defaultCacheTTL = 5 * time.Minute
-	defaultQuotaTTL = 60 * time.Second
+	defaultListen               = ":12344"
+	defaultCacheTTL             = 5 * time.Minute
+	defaultQuotaTTL             = 60 * time.Second
+	defaultEgressTestURL        = "https://www.gstatic.com/generate_204"
+	defaultMihomoBin            = "/usr/local/bin/mihomo"
+	defaultEgressDir            = "/var/lib/msu/egress"
+	defaultEgressControllerPort = 17889
+	defaultEgressPortMin        = 17890
+	defaultEgressPortMax        = 17999
 )
 
 // Getenv 便于测试注入环境。
@@ -40,12 +54,18 @@ func LoadFrom(getenv Getenv) (Config, error) {
 	}
 
 	cfg := Config{
-		PGDSN:     required("MSU_PG_DSN"),
-		AdminKey:  required("MSU_ADMIN_KEY"),
-		RedisAddr: strings.TrimSpace(getenv("MSU_REDIS_ADDR")),
-		Listen:    defaultListen,
-		CacheTTL:  defaultCacheTTL,
-		QuotaTTL:  defaultQuotaTTL,
+		PGDSN:                required("MSU_PG_DSN"),
+		AdminKey:             required("MSU_ADMIN_KEY"),
+		RedisAddr:            strings.TrimSpace(getenv("MSU_REDIS_ADDR")),
+		Listen:               defaultListen,
+		CacheTTL:             defaultCacheTTL,
+		QuotaTTL:             defaultQuotaTTL,
+		EgressTestURL:        defaultEgressTestURL,
+		MihomoBin:            defaultMihomoBin,
+		EgressDir:            defaultEgressDir,
+		EgressControllerPort: defaultEgressControllerPort,
+		EgressPortMin:        defaultEgressPortMin,
+		EgressPortMax:        defaultEgressPortMax,
 	}
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required config: %s", strings.Join(missing, ", "))
@@ -61,7 +81,40 @@ func LoadFrom(getenv Getenv) (Config, error) {
 	if cfg.QuotaTTL, err = duration(getenv, "MSU_QUOTA_TTL", defaultQuotaTTL); err != nil {
 		return Config{}, err
 	}
+	for key, dst := range map[string]*string{
+		"MSU_EGRESS_TEST_URL": &cfg.EgressTestURL,
+		"MSU_MIHOMO_BIN":      &cfg.MihomoBin,
+		"MSU_EGRESS_DIR":      &cfg.EgressDir,
+	} {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			*dst = v
+		}
+	}
+	if cfg.EgressControllerPort, err = port(getenv, "MSU_EGRESS_CONTROLLER_PORT", defaultEgressControllerPort); err != nil {
+		return Config{}, err
+	}
+	if cfg.EgressPortMin, err = port(getenv, "MSU_EGRESS_PORT_MIN", defaultEgressPortMin); err != nil {
+		return Config{}, err
+	}
+	if cfg.EgressPortMax, err = port(getenv, "MSU_EGRESS_PORT_MAX", defaultEgressPortMax); err != nil {
+		return Config{}, err
+	}
+	if cfg.EgressPortMin > cfg.EgressPortMax {
+		return Config{}, fmt.Errorf("invalid MSU_EGRESS_PORT_MIN/MAX: min must not exceed max")
+	}
 	return cfg, nil
+}
+
+func port(getenv Getenv, key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, fmt.Errorf("invalid %s: must be an integer between 1 and 65535", key)
+	}
+	return p, nil
 }
 
 func duration(getenv Getenv, key string, fallback time.Duration) (time.Duration, error) {

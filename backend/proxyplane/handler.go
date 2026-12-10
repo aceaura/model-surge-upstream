@@ -58,11 +58,16 @@ type Handler struct {
 	key         []byte
 	resolver    Resolver
 	client      *http.Client
+	egress      Egress
 	imageClient *http.Client
 	sink        UsageSink
 	// invalidator 作废 OAuth 账号当前 access_token;nil 表示未装配
 	// OAuth(遇 oauth 账号 401 时只能透传,不能刷新重试)。
 	invalidator Invalidator
+}
+
+type Egress interface {
+	RoundTripper(proxyID string) (http.RoundTripper, error)
 }
 
 // Invalidator 上游 401 时作废 OAuth 账号的 access_token(oauth.Manager
@@ -104,6 +109,22 @@ func NewHandler(apiKey string, resolver Resolver, sink UsageSink) *Handler {
 
 // WithInvalidator 挂上 OAuth token 作废器（nil 表示关闭，默认）:
 // codex 等 OAuth 账号上游 401 时作废旧 token、重解析、原样重放一次。
+func (h *Handler) WithEgress(v Egress) *Handler {
+	h.egress = v
+	return h
+}
+
+func (h *Handler) clientFor(target resolve.ResolvedTarget) (*http.Client, error) {
+	if h.egress == nil {
+		return h.client, nil
+	}
+	rt, err := h.egress.RoundTripper(target.ProxyID)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: rt}, nil
+}
+
 func (h *Handler) WithInvalidator(v Invalidator) *Handler {
 	h.invalidator = v
 	return h
@@ -212,6 +233,7 @@ func bearerToken(r *http.Request) string {
 }
 
 func newRemoteImageClient() *http.Client {
+	// 远程图片保留公网 IP/重定向 SSRF 防护，不经过账号出口。
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	// Resolve and dial explicitly so redirects and DNS answers cannot reach private services.
@@ -529,6 +551,11 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request, fam family, ta
 			h.record(r.Context(), target, isStream, usage.Usage{}, http.StatusBadRequest, 0, time.Since(start))
 			return
 		}
+		if apperr.Is(err, apperr.EgressUnavailable) {
+			writeError(err)
+			h.record(r.Context(), target, isStream, usage.Usage{}, http.StatusBadGateway, 0, time.Since(start))
+			return
+		}
 		// network_errors.py: 超时类网络错误(含首 token 耗尽)回 504。
 		if errors.Is(err, kiro.ErrUpstreamTimeout) {
 			writeError(apperr.Wrap(apperr.UpstreamTimeout, "upstream request timed out", err))
@@ -567,6 +594,11 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request, fam family, ta
 		}
 		if err != nil {
 			ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf("← error model=%s account=%s: %v", target.ModelID, target.Account, err))
+			if apperr.Is(err, apperr.EgressUnavailable) {
+				writeError(err)
+				h.record(r.Context(), target, isStream, usage.Usage{}, http.StatusBadGateway, 0, time.Since(start))
+				return
+			}
 			if errors.Is(err, kiro.ErrUpstreamTimeout) {
 				writeError(apperr.Wrap(apperr.UpstreamTimeout, "upstream retry timed out", err))
 				h.record(r.Context(), target, isStream, usage.Usage{}, http.StatusGatewayTimeout, 0, time.Since(start))

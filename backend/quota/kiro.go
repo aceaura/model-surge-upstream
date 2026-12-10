@@ -34,7 +34,7 @@ func newScriptUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-func kiroMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error) {
+func kiroMeters(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error) {
 	if q.tokens == nil {
 		return nil, apperr.New(apperr.QuotaUnavailable, "kiro quota requires a token source")
 	}
@@ -87,7 +87,7 @@ func kiroMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.A
 		req.Header.Set("Amz-Sdk-Invocation-Id", newScriptUUID())
 		req.Header.Set("Amz-Sdk-Request", "attempt=1; max=3")
 
-		body, _, err := q.do(req)
+		body, _, err := q.do(client, req)
 		if err != nil {
 			return nil, err
 		}

@@ -161,6 +161,8 @@ class Account {
     this.maskedBailianAccessKeySecret = '',
     this.maskedConsoleAccessToken = '',
     this.consoleVerifiedAt,
+    this.proxyId = '',
+    this.egress,
   });
 
   final String name;
@@ -206,6 +208,10 @@ class Account {
   final String maskedConsoleAccessToken;
   final DateTime? consoleVerifiedAt;
 
+  /// 空串表示直连；egress 为 null 时同样按直连展示。
+  final String proxyId;
+  final EgressSummary? egress;
+
   bool get bailianVerified =>
       maskedBailianAccessKeyId.isNotEmpty &&
       maskedBailianAccessKeySecret.isNotEmpty &&
@@ -243,8 +249,303 @@ class Account {
       consoleVerifiedAt: DateTime.tryParse(
         credential['console_verified_at'] as String? ?? '',
       ),
+      proxyId: json['proxy_id'] as String? ?? '',
+      egress: json['egress'] is Map<String, dynamic>
+          ? EgressSummary.fromJson(json['egress'] as Map<String, dynamic>)
+          : null,
     );
   }
+
+  /// 管理面视图的序列化形态；凭据仍只包含服务端返回的脱敏值。
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'provider_id': providerId,
+    'credential': {
+      'kind': credentialKind,
+      'api_key': maskedApiKey,
+      'refresh_token': maskedRefreshToken,
+      'account_id': accountId,
+      'web_refresh_token': maskedWebRefreshToken,
+      'profile_arn': profileArn,
+      'region': region,
+      'api_region': apiRegion,
+      'client_id': clientId,
+      'client_secret': maskedClientSecret,
+      'bailian_access_key_id': maskedBailianAccessKeyId,
+      'bailian_access_key_secret': maskedBailianAccessKeySecret,
+      'console_access_token': maskedConsoleAccessToken,
+      if (consoleVerifiedAt != null)
+        'console_verified_at': consoleVerifiedAt!.toUtc().toIso8601String(),
+    },
+    'base_url': baseUrl,
+    'headers': headers,
+    'enabled': enabled,
+    'needs_reauth': needsReauth,
+    if (quotaSettings != null) 'quota_settings': quotaSettings!.toJson(),
+    'proxy_id': proxyId,
+    if (egress != null) 'egress': egress!.toJson(),
+  };
+}
+
+/// 账号列表与表单共用的出口摘要，不包含代理凭据或订阅 URL。
+class EgressSummary {
+  const EgressSummary({
+    required this.name,
+    required this.kind,
+    required this.summary,
+    required this.status,
+  });
+
+  final String name;
+  final String kind;
+  final String summary;
+  final String status;
+
+  factory EgressSummary.fromJson(Map<String, dynamic> json) => EgressSummary(
+    name: json['name'] as String? ?? '',
+    kind: json['kind'] as String? ?? '',
+    summary: json['summary'] as String? ?? '',
+    status: json['status'] as String? ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'kind': kind,
+    'summary': summary,
+    'status': status,
+  };
+}
+
+class ProxyTestResult {
+  const ProxyTestResult({
+    required this.ok,
+    required this.latencyMs,
+    required this.error,
+    this.at,
+  });
+
+  final bool ok;
+  final int latencyMs;
+  final String error;
+  final DateTime? at;
+
+  factory ProxyTestResult.fromJson(Map<String, dynamic> json) =>
+      ProxyTestResult(
+        ok: json['ok'] as bool? ?? false,
+        latencyMs: (json['latency_ms'] as num?)?.toInt() ?? 0,
+        error: json['error'] as String? ?? '',
+        at: DateTime.tryParse(json['at'] as String? ?? ''),
+      );
+}
+
+/// 命名出口代理的管理面视图；永远没有 password 字段。
+class ProxyProfile {
+  const ProxyProfile({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.scheme = '',
+    this.host = '',
+    this.port = 0,
+    this.username = '',
+    this.hasPassword = false,
+    this.subscriptionId = '',
+    this.subscriptionName = '',
+    this.nodeName = '',
+    this.nodeType = '',
+    this.listenPort = 0,
+    this.summary = '',
+    this.status = 'untested',
+    this.accountCount = 0,
+    this.lastTest,
+  });
+
+  final String id;
+  final String name;
+  final String kind;
+  final String scheme;
+  final String host;
+  final int port;
+  final String username;
+  final bool hasPassword;
+  final String subscriptionId;
+  final String subscriptionName;
+  final String nodeName;
+  final String nodeType;
+  final int listenPort;
+  final String summary;
+  final String status;
+  final int accountCount;
+  final ProxyTestResult? lastTest;
+
+  bool get isFixed => kind == 'fixed';
+  bool get unavailable =>
+      status == 'node_missing' ||
+      status == 'core_unavailable' ||
+      status == 'subscription_missing';
+
+  factory ProxyProfile.fromJson(Map<String, dynamic> json) => ProxyProfile(
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    kind: json['kind'] as String? ?? 'fixed',
+    scheme: json['scheme'] as String? ?? '',
+    host: json['host'] as String? ?? '',
+    port: (json['port'] as num?)?.toInt() ?? 0,
+    username: json['username'] as String? ?? '',
+    hasPassword: json['has_password'] as bool? ?? false,
+    subscriptionId: json['subscription_id'] as String? ?? '',
+    subscriptionName: json['subscription_name'] as String? ?? '',
+    nodeName: json['node_name'] as String? ?? '',
+    nodeType: json['node_type'] as String? ?? json['type'] as String? ?? '',
+    listenPort: (json['listen_port'] as num?)?.toInt() ?? 0,
+    summary: json['summary'] as String? ?? '',
+    status: json['status'] as String? ?? 'untested',
+    accountCount: (json['account_count'] as num?)?.toInt() ?? 0,
+    lastTest: json['last_test'] is Map<String, dynamic>
+        ? ProxyTestResult.fromJson(json['last_test'] as Map<String, dynamic>)
+        : null,
+  );
+}
+
+class ProxySubscription {
+  const ProxySubscription({
+    required this.id,
+    required this.name,
+    this.hasUrl = false,
+    this.urlHost = '',
+    this.autoUpdate = true,
+    this.intervalMinutes = 1440,
+    this.nodeCount = 0,
+    this.updatedOkAt,
+    this.lastError = '',
+    this.lastErrorAt,
+  });
+
+  final String id;
+  final String name;
+  final bool hasUrl;
+  final String urlHost;
+  final bool autoUpdate;
+  final int intervalMinutes;
+  final int nodeCount;
+  final DateTime? updatedOkAt;
+  final String lastError;
+  final DateTime? lastErrorAt;
+
+  factory ProxySubscription.fromJson(Map<String, dynamic> json) =>
+      ProxySubscription(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        hasUrl: json['has_url'] as bool? ?? false,
+        urlHost: json['url_host'] as String? ?? '',
+        autoUpdate: json['auto_update'] as bool? ?? true,
+        intervalMinutes:
+            (json['interval_minutes'] as num?)?.toInt() ?? 1440,
+        nodeCount: (json['node_count'] as num?)?.toInt() ?? 0,
+        updatedOkAt: DateTime.tryParse(json['updated_ok_at'] as String? ?? ''),
+        lastError: json['last_error'] as String? ?? '',
+        lastErrorAt: DateTime.tryParse(json['last_error_at'] as String? ?? ''),
+      );
+}
+
+class EgressStatus {
+  const EgressStatus({
+    required this.state,
+    this.version = '',
+    this.lastError = '',
+    this.startedAt,
+  });
+
+  final String state;
+  final String version;
+  final String lastError;
+  final DateTime? startedAt;
+
+  factory EgressStatus.fromJson(Map<String, dynamic> json) => EgressStatus(
+    state: json['state'] as String? ?? 'disabled',
+    version: json['version'] as String? ?? '',
+    lastError: json['last_error'] as String? ?? '',
+    startedAt: DateTime.tryParse(json['started_at'] as String? ?? ''),
+  );
+}
+
+class SubscriptionNode {
+  const SubscriptionNode({
+    required this.name,
+    required this.type,
+    this.latencyMs,
+    this.added = false,
+    this.addedProfileId = '',
+    this.addedProfileName = '',
+    this.timedOut = false,
+    this.error = '',
+  });
+
+  final String name;
+  final String type;
+  final int? latencyMs;
+  final bool added;
+  final String addedProfileId;
+  final String addedProfileName;
+  final bool timedOut;
+  final String error;
+
+  SubscriptionNode copyWith({
+    int? latencyMs,
+    bool clearLatency = false,
+    bool? added,
+    String? addedProfileId,
+    String? addedProfileName,
+    bool? timedOut,
+    String? error,
+  }) => SubscriptionNode(
+    name: name,
+    type: type,
+    latencyMs: clearLatency ? null : latencyMs ?? this.latencyMs,
+    added: added ?? this.added,
+    addedProfileId: addedProfileId ?? this.addedProfileId,
+    addedProfileName: addedProfileName ?? this.addedProfileName,
+    timedOut: timedOut ?? this.timedOut,
+    error: error ?? this.error,
+  );
+
+  factory SubscriptionNode.fromJson(Map<String, dynamic> json) =>
+      SubscriptionNode(
+        name: json['name'] as String? ?? '',
+        type: json['type'] as String? ?? json['node_type'] as String? ?? '',
+        latencyMs: (json['latency_ms'] as num?)?.toInt(),
+        added:
+            json['added'] as bool? ??
+            json['saved'] as bool? ??
+            (json['proxy_id'] as String? ?? '').isNotEmpty,
+        addedProfileId:
+            json['proxy_id'] as String? ?? json['profile_id'] as String? ?? '',
+        addedProfileName:
+            json['proxy_name'] as String? ??
+            json['profile_name'] as String? ??
+            '',
+        timedOut: json['timeout'] as bool? ?? json['timed_out'] as bool? ?? false,
+        error: json['error'] as String? ?? '',
+      );
+}
+
+class SubscriptionDelayResult {
+  const SubscriptionDelayResult({
+    this.latencyMs,
+    this.timedOut = false,
+    this.error = '',
+  });
+
+  final int? latencyMs;
+  final bool timedOut;
+  final String error;
+
+  factory SubscriptionDelayResult.fromJson(Map<String, dynamic> json) =>
+      SubscriptionDelayResult(
+        latencyMs: (json['latency_ms'] as num?)?.toInt(),
+        timedOut: json['timeout'] as bool? ?? json['timed_out'] as bool? ?? false,
+        error: json['error'] as String? ?? '',
+      );
 }
 
 class UpstreamModelOption {

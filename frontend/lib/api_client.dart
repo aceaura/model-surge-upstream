@@ -36,6 +36,13 @@ class ValidationException extends ApiException {
   final int status;
 }
 
+/// 删除被引用资源时的 409 冲突；refs 为账号名或订阅代理名。
+class InUseException extends ValidationException {
+  const InUseException(String message, this.refs) : super('in_use', message, 409);
+
+  final List<String> refs;
+}
+
 class ApiClient {
   ApiClient({
     required this.baseUrl,
@@ -99,11 +106,17 @@ class ApiClient {
     try {
       final decoded = jsonDecode(response.body) as Map<String, dynamic>;
       final error = decoded['error'] as Map<String, dynamic>;
-      return ValidationException(
-        error['code'] as String? ?? 'unknown',
-        error['message'] as String? ?? '请求失败',
-        response.statusCode,
-      );
+      final code = error['code'] as String? ?? 'unknown';
+      final message = error['message'] as String? ?? '请求失败';
+      if (response.statusCode == 409 && code == 'in_use') {
+        return InUseException(
+          message,
+          (error['refs'] as List<dynamic>? ?? const [])
+              .map((e) => '$e')
+              .toList(growable: false),
+        );
+      }
+      return ValidationException(code, message, response.statusCode);
     } catch (_) {
       return ValidationException(
         'unknown',
@@ -153,6 +166,7 @@ class ApiClient {
     bool enabled = true,
     Map<String, dynamic>? credential,
     bool verifyBailian = false,
+    String? proxyId,
   }) async {
     final body = await _send(
       'POST',
@@ -165,6 +179,7 @@ class ApiClient {
         'base_url': ?baseUrl,
         'headers': ?headers,
         'quota_settings': ?quotaSettings,
+        'proxy_id': ?proxyId,
         'enabled': enabled,
         if (verifyBailian) 'verify_bailian': true,
       },
@@ -188,6 +203,7 @@ class ApiClient {
     Map<String, dynamic>? credential,
     bool updateModels = false,
     bool verifyBailian = false,
+    String? proxyId,
   }) async {
     final body = await _send(
       'PUT',
@@ -201,6 +217,7 @@ class ApiClient {
         'base_url': ?baseUrl,
         'headers': ?headers,
         'quota_settings': ?quotaSettings,
+        'proxy_id': ?proxyId,
         'enabled': enabled,
         if (updateModels) 'update_models': true,
         if (verifyBailian) 'verify_bailian': true,
@@ -375,6 +392,249 @@ class ApiClient {
     final qs = params.isEmpty ? '' : '?${params.join('&')}';
     final body = await _send('GET', '/admin/accounts/$account/quota$qs');
     return QuotaReport.fromJson(body);
+  }
+
+  // ── 每账号出口：命名代理、订阅与 Mihomo 节点 ──
+
+  Future<EgressStatus> getEgressStatus() async {
+    final body = await _send('GET', '/admin/egress/status');
+    return EgressStatus.fromJson(body);
+  }
+
+  Future<List<ProxyProfile>> listEgressProxies() async {
+    final body = await _send('GET', '/admin/egress/proxies');
+    return (body['proxies'] as List<dynamic>? ?? const [])
+        .map((e) => ProxyProfile.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<ProxyProfile> getEgressProxy(String id) async {
+    final body = await _send(
+      'GET',
+      '/admin/egress/proxies/${Uri.encodeComponent(id)}',
+    );
+    return ProxyProfile.fromJson(body['proxy'] as Map<String, dynamic>);
+  }
+
+  Future<ProxyProfile> createEgressProxy({
+    required String kind,
+    required String name,
+    String scheme = 'http',
+    String host = '',
+    int port = 0,
+    String username = '',
+    String password = '',
+    String subscriptionId = '',
+    String nodeName = '',
+  }) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/proxies',
+      body: {
+        'kind': kind,
+        'name': name,
+        if (kind == 'fixed') ...{
+          'scheme': scheme,
+          'host': host,
+          'port': port,
+          'username': username,
+          'password': password,
+        } else ...{
+          'subscription_id': subscriptionId,
+          'node_name': nodeName,
+        },
+      },
+      // 订阅代理创建需要校验并应用核心配置。
+      timeout: const Duration(seconds: 60),
+    );
+    return ProxyProfile.fromJson(body['proxy'] as Map<String, dynamic>);
+  }
+
+  /// password 为 null 时省略字段并保留原密码；显式空串表示清除。
+  Future<ProxyProfile> updateEgressProxy(
+    String id, {
+    required String kind,
+    required String name,
+    String scheme = 'http',
+    String host = '',
+    int port = 0,
+    String username = '',
+    String? password,
+    String subscriptionId = '',
+    String nodeName = '',
+  }) async {
+    final body = await _send(
+      'PUT',
+      '/admin/egress/proxies/${Uri.encodeComponent(id)}',
+      body: {
+        'kind': kind,
+        'name': name,
+        if (kind == 'fixed') ...{
+          'scheme': scheme,
+          'host': host,
+          'port': port,
+          'username': username,
+          'password': ?password,
+        } else ...{
+          'subscription_id': subscriptionId,
+          'node_name': nodeName,
+        },
+      },
+      timeout: const Duration(seconds: 60),
+    );
+    return ProxyProfile.fromJson(body['proxy'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteEgressProxy(String id) => _send(
+    'DELETE',
+    '/admin/egress/proxies/${Uri.encodeComponent(id)}',
+    timeout: const Duration(seconds: 60),
+  );
+
+  Future<ProxyTestResult> testEgressProxy(String id) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/proxies/${Uri.encodeComponent(id)}/test',
+      timeout: const Duration(seconds: 15),
+    );
+    return ProxyTestResult.fromJson(
+      body['result'] as Map<String, dynamic>? ?? body,
+    );
+  }
+
+  Future<ProxyTestResult> testEgressProxyDraft({
+    required Map<String, dynamic> draft,
+    String? fallbackId,
+  }) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/proxy-test',
+      body: {'draft': draft, 'fallback_id': ?fallbackId},
+      timeout: const Duration(seconds: 15),
+    );
+    return ProxyTestResult.fromJson(
+      body['result'] as Map<String, dynamic>? ?? body,
+    );
+  }
+
+  Future<List<ProxySubscription>> listEgressSubscriptions() async {
+    final body = await _send('GET', '/admin/egress/subscriptions');
+    return (body['subscriptions'] as List<dynamic>? ?? const [])
+        .map((e) => ProxySubscription.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<ProxySubscription> getEgressSubscription(String id) async {
+    final body = await _send(
+      'GET',
+      '/admin/egress/subscriptions/${Uri.encodeComponent(id)}',
+    );
+    return ProxySubscription.fromJson(
+      body['subscription'] as Map<String, dynamic>,
+    );
+  }
+
+  Future<ProxySubscription> createEgressSubscription({
+    required String name,
+    required String url,
+    required bool autoUpdate,
+    required int intervalMinutes,
+  }) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/subscriptions',
+      body: {
+        'name': name,
+        'url': url,
+        'auto_update': autoUpdate,
+        'interval_minutes': intervalMinutes,
+      },
+      timeout: const Duration(seconds: 60),
+    );
+    return ProxySubscription.fromJson(
+      body['subscription'] as Map<String, dynamic>,
+    );
+  }
+
+  /// url 为 null 时省略字段并保留完整订阅 URL；管理面不会回读原 URL。
+  Future<ProxySubscription> updateEgressSubscription(
+    String id, {
+    required String name,
+    String? url,
+    required bool autoUpdate,
+    required int intervalMinutes,
+  }) async {
+    final body = await _send(
+      'PUT',
+      '/admin/egress/subscriptions/${Uri.encodeComponent(id)}',
+      body: {
+        'name': name,
+        'url': ?url,
+        'auto_update': autoUpdate,
+        'interval_minutes': intervalMinutes,
+      },
+      timeout: const Duration(seconds: 60),
+    );
+    return ProxySubscription.fromJson(
+      body['subscription'] as Map<String, dynamic>,
+    );
+  }
+
+  Future<void> deleteEgressSubscription(String id) => _send(
+    'DELETE',
+    '/admin/egress/subscriptions/${Uri.encodeComponent(id)}',
+    timeout: const Duration(seconds: 60),
+  );
+
+  Future<ProxySubscription> refreshEgressSubscription(String id) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/subscriptions/${Uri.encodeComponent(id)}/refresh',
+      timeout: const Duration(seconds: 60),
+    );
+    final subscription = body['subscription'];
+    if (subscription is Map<String, dynamic>) {
+      return ProxySubscription.fromJson(subscription);
+    }
+    return ProxySubscription.fromJson(body);
+  }
+
+  Future<List<SubscriptionNode>> listEgressNodes(
+    String subscriptionId, {
+    String q = '',
+    String type = '',
+  }) async {
+    final body = await _send(
+      'GET',
+      '/admin/egress/subscriptions/${Uri.encodeComponent(subscriptionId)}/nodes',
+      query: {
+        if (q.isNotEmpty) 'q': q,
+        if (type.isNotEmpty) 'type': type,
+      },
+    );
+    return (body['nodes'] as List<dynamic>? ?? const [])
+        .map((e) => SubscriptionNode.fromJson(e as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<Map<String, SubscriptionDelayResult>> delayEgressNodes(
+    String subscriptionId,
+    List<String> names,
+  ) async {
+    final body = await _send(
+      'POST',
+      '/admin/egress/subscriptions/${Uri.encodeComponent(subscriptionId)}/delay',
+      body: {'names': names},
+      timeout: const Duration(seconds: 15),
+    );
+    final results = body['results'] ?? body['delays'];
+    if (results is! Map<String, dynamic>) return const {};
+    return results.map(
+      (name, value) => MapEntry(
+        name,
+        SubscriptionDelayResult.fromJson(value as Map<String, dynamic>),
+      ),
+    );
   }
 
   Future<ProxySettings> getProxySettings() async {

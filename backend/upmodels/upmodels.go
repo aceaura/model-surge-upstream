@@ -68,21 +68,34 @@ type entry struct {
 	expires time.Time
 }
 
+// Egress 按账号出口选择可复用的上游 Transport。由 egress.Pool 实现，
+// 此处只保留局部接口，避免模型清单包横向依赖出口子系统。
+type Egress interface {
+	RoundTripper(proxyID string) (http.RoundTripper, error)
+}
+
 type Lister struct {
 	accounts     Accounts
 	headerSource HeaderSource
 	invalidator  TokenInvalidator
 	client       *http.Client
+	egress       Egress
 	ttl          time.Duration
 
 	mu     sync.RWMutex
 	cached map[string]entry
 }
 
-func New(accounts Accounts, ttl time.Duration) *Lister {
+// New 的可选 Egress 保持既有调用与测试装配兼容；未注入时沿用原直连 client。
+func New(accounts Accounts, ttl time.Duration, egress ...Egress) *Lister {
+	var selected Egress
+	if len(egress) > 0 {
+		selected = egress[0]
+	}
 	return &Lister{
 		accounts: accounts,
 		client:   &http.Client{Timeout: requestTimeout},
+		egress:   selected,
 		ttl:      ttl,
 		cached:   map[string]entry{},
 	}
@@ -99,8 +112,34 @@ func (l *Lister) WithTokenInvalidator(i TokenInvalidator) *Lister {
 	return l
 }
 
-// SetClient 供测试注入桩上游。
+// SetClient 供测试注入桩上游；生产请求期不改写这个共享基础 client。
 func (l *Lister) SetClient(c *http.Client) { l.client = c }
+
+// clientFor 为一次模型清单查询固定账号出口。仅浅拷贝基础 client，禁止在
+// 请求期替换共享 Transport，避免并发账号相互串用出口。
+func (l *Lister) clientFor(acc account.Account) (*http.Client, error) {
+	if l.egress == nil {
+		return l.client, nil
+	}
+	rt, err := l.egress.RoundTripper(acc.ProxyID)
+	if err != nil {
+		return nil, err
+	}
+	base := l.client
+	if base == nil {
+		base = &http.Client{Timeout: requestTimeout}
+	}
+	client := *base
+	client.Transport = rt
+	return &client, nil
+}
+
+func modelsRequestError(message string, err error) error {
+	if apperr.Is(err, apperr.EgressUnavailable) {
+		return err
+	}
+	return apperr.Wrap(apperr.UpstreamUnavailable, message, err)
+}
 
 func (l *Lister) List(ctx context.Context, accountName string) (Report, error) {
 	if r, ok := l.lookup(accountName); ok {
@@ -132,8 +171,12 @@ func (l *Lister) List(ctx context.Context, accountName string) (Report, error) {
 }
 
 func (l *Lister) fetch(ctx context.Context, spec provider.Spec, acc account.Account) (Report, error) {
+	client, err := l.clientFor(acc)
+	if err != nil {
+		return Report{}, err
+	}
 	if spec.ID == kiro.ProviderID {
-		return l.fetchKiro(ctx, spec, acc)
+		return l.fetchKiro(ctx, client, spec, acc)
 	}
 	method := spec.Models.Method
 	if method == "" {
@@ -161,9 +204,9 @@ func (l *Lister) fetch(ctx context.Context, spec provider.Spec, acc account.Acco
 	// 清单是 JSON GET:凭据形态头里给 SSE 转发准备的 Accept 在此不适用。
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := l.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return Report{}, apperr.Wrap(apperr.UpstreamUnavailable, "models request failed", err)
+		return Report{}, modelsRequestError("models request failed", err)
 	}
 	defer resp.Body.Close()
 

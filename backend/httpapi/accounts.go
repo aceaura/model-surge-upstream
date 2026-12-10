@@ -11,6 +11,7 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/account"
 	"github.com/aceaura/model-surge-upstream/backend/apperr"
 	"github.com/aceaura/model-surge-upstream/backend/credential"
+	"github.com/aceaura/model-surge-upstream/backend/egress"
 	"github.com/aceaura/model-surge-upstream/backend/provider"
 )
 
@@ -22,6 +23,7 @@ type accountRequest struct {
 	BaseURL       string                 `json:"base_url"`
 	Headers       map[string]string      `json:"headers"`
 	QuotaSettings *account.QuotaSettings `json:"quota_settings"`
+	ProxyID       string                 `json:"proxy_id"`
 	Enabled       *bool                  `json:"enabled"`
 	UpdateModels  bool                   `json:"update_models,omitempty"`
 	VerifyBailian bool                   `json:"verify_bailian,omitempty"`
@@ -36,6 +38,7 @@ func (r accountRequest) input(name string) (account.Input, error) {
 		BaseURL:       r.BaseURL,
 		Headers:       r.Headers,
 		QuotaSettings: r.QuotaSettings,
+		ProxyID:       strings.TrimSpace(r.ProxyID),
 		Enabled:       true,
 		UpdateModels:  r.UpdateModels,
 	}
@@ -84,27 +87,60 @@ func (h handler) prepareBailian(ctx context.Context, in account.Input, verify bo
 		if h.Quota == nil {
 			return account.Input{}, apperr.New(apperr.QuotaUnavailable, "百炼认证验证不可用")
 		}
-		cred, err := h.Quota.VerifyBailian(ctx, in.Credential)
-		if err != nil {
-			return account.Input{}, err
+		// 真实 Quota 实现草稿出口验证；旧测试桩未实现扩展接口时仅在直连
+		// 场景走兼容入口，绑定代理时明确拒绝而不是悄悄忽略 proxy_id。
+		if verifier, ok := h.Quota.(interface {
+			VerifyBailianWithProxy(context.Context, credential.Credential, string) (credential.Credential, error)
+		}); ok {
+			cred, err := verifier.VerifyBailianWithProxy(ctx, in.Credential, in.ProxyID)
+			if err != nil {
+				return account.Input{}, err
+			}
+			in.Credential = cred
+		} else {
+			if in.ProxyID != "" {
+				return account.Input{}, apperr.New(apperr.QuotaUnavailable, "百炼认证验证不支持指定出口代理")
+			}
+			cred, err := h.Quota.VerifyBailian(ctx, in.Credential)
+			if err != nil {
+				return account.Input{}, err
+			}
+			in.Credential = cred
 		}
-		in.Credential = cred
 	}
 	return in, nil
 }
 
 // accountView 在仓储视图外叠加 OAuth 授权健康位:订阅登录态终态失效时
 // 管理面据此提示重新粘贴。放接口层而非 account.View——仓储不感知 OAuth。
+type EgressSummary = egress.EgressSummary
+
 type accountView struct {
 	account.View
-	NeedsReauth bool `json:"needs_reauth"`
+	NeedsReauth bool           `json:"needs_reauth"`
+	Egress      *EgressSummary `json:"egress"`
 }
 
 func (h handler) viewOf(acc account.Account) accountView {
+	var summary *EgressSummary
+	if h.EgressCatalog != nil && acc.ProxyID != "" {
+		summary = h.EgressCatalog.Summary(acc.ProxyID)
+	}
 	return accountView{
 		View:        acc.View(),
 		NeedsReauth: h.OAuth != nil && h.OAuth.NeedsReauth(acc.Name),
+		Egress:      summary,
 	}
+}
+
+func (h handler) validateEgress(proxyID string) error {
+	if proxyID == "" || h.EgressCatalog == nil {
+		return nil
+	}
+	if h.EgressCatalog.Summary(proxyID) == nil {
+		return apperr.New(apperr.InvalidRequest, "出口代理不存在")
+	}
+	return nil
 }
 
 func (h handler) listAccounts(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +192,9 @@ func (h handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	in, err = h.prepareBailian(r.Context(), in, req.VerifyBailian, nil)
+	if err = h.validateEgress(in.ProxyID); err == nil {
+		in, err = h.prepareBailian(r.Context(), in, req.VerifyBailian, nil)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -189,7 +227,9 @@ func (h handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	in, err = h.prepareBailian(r.Context(), in, req.VerifyBailian, &existing)
+	if err = h.validateEgress(in.ProxyID); err == nil {
+		in, err = h.prepareBailian(r.Context(), in, req.VerifyBailian, &existing)
+	}
 	if err != nil {
 		writeError(w, err)
 		return

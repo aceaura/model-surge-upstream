@@ -49,7 +49,7 @@ func (s *stubAccounts) Create(_ context.Context, in account.Input) (account.Acco
 	}
 	acc := account.Account{
 		Name: in.Name, ProviderID: in.ProviderID, Credential: in.Credential,
-		BaseURL: in.BaseURL, Headers: in.Headers, Enabled: in.Enabled,
+		BaseURL: in.BaseURL, Headers: in.Headers, Enabled: in.Enabled, ProxyID: in.ProxyID,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	s.data[in.Name] = acc
@@ -108,6 +108,7 @@ func (s *stubAccounts) Update(_ context.Context, in account.Input) (account.Acco
 	}
 	s.lastUpdate = in
 	existing.Enabled = in.Enabled
+	existing.ProxyID = in.ProxyID
 	if in.BaseURL != "" {
 		existing.BaseURL = in.BaseURL
 	}

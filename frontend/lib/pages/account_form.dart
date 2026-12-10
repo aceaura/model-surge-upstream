@@ -368,6 +368,11 @@ class _AccountFormState extends State<AccountForm> {
     text: _initialInterval(_initialSettings?.stopIntervalMinutes ?? 0),
   );
 
+  late String _proxyId = _editing?.proxyId ?? widget.copyFrom?.proxyId ?? '';
+  List<ProxyProfile> _egressProxies = [];
+  Object? _egressError;
+  bool _egressLoading = false;
+
   bool _revealKey = false;
   // 眼睛从管理面拉回的密钥原文:再点隐藏时若框内仍是这个自动填入值
   // (用户没改动),清空控制器回到固定星号 hint,隐藏态前后长度一致。
@@ -409,6 +414,24 @@ class _AccountFormState extends State<AccountForm> {
       _quotaStopInterval,
     ]) {
       c.addListener(_markDirty);
+    }
+    _loadEgressProxies();
+  }
+
+  Future<void> _loadEgressProxies() async {
+    if (_egressLoading) return;
+    setState(() {
+      _egressLoading = true;
+      _egressError = null;
+    });
+    try {
+      final profiles = await widget.client.listEgressProxies();
+      if (!mounted) return;
+      setState(() => _egressProxies = profiles);
+    } catch (e) {
+      if (mounted) setState(() => _egressError = e);
+    } finally {
+      if (mounted) setState(() => _egressLoading = false);
     }
   }
 
@@ -594,6 +617,7 @@ class _AccountFormState extends State<AccountForm> {
           baseUrl: baseUrl,
           headers: _headers,
           quotaSettings: quotaSettings,
+          proxyId: _proxyId,
           enabled: _enabled,
           credential: credential,
           verifyBailian: verifyBailian,
@@ -606,6 +630,7 @@ class _AccountFormState extends State<AccountForm> {
           baseUrl: baseUrl,
           headers: _headers,
           quotaSettings: quotaSettings,
+          proxyId: _proxyId,
           enabled: _enabled,
           credential: credential,
           verifyBailian: verifyBailian,
@@ -782,6 +807,8 @@ class _AccountFormState extends State<AccountForm> {
                     _markDirty();
                   },
                 ),
+                const SizedBox(height: 26),
+                _egressSection(),
                 const SizedBox(height: 26),
                 _quotaSection(),
               ],
@@ -1533,6 +1560,95 @@ class _AccountFormState extends State<AccountForm> {
 
   // ── 额度查询区(收进可折叠分栏):查询走供应商 Go 内置实现,这里配
   // 实时查询总开关与自动刷新、停刷两个调度间隔 ──
+
+  Widget _egressSection() {
+    final t = context.tokens;
+    ProxyProfile? selected;
+    for (final profile in _egressProxies) {
+      if (profile.id == _proxyId) {
+        selected = profile;
+        break;
+      }
+    }
+    final initial = _editing ?? widget.copyFrom;
+    final known = _proxyId.isEmpty || selected != null;
+    final summary = selected?.summary ??
+        (selected == null && initial?.proxyId == _proxyId
+            ? initial?.egress?.summary ?? ''
+            : '');
+    final status = selected?.status ??
+        (initial?.proxyId == _proxyId ? initial?.egress?.status ?? '' : '');
+    final unavailable = !known ||
+        status == 'node_missing' ||
+        status == 'core_unavailable' ||
+        status == 'subscription_missing';
+    return CollapsibleSection(
+      icon: Icons.alt_route_outlined,
+      title: '出口代理',
+      subtitle: _proxyId.isEmpty ? '直连' : summary,
+      initiallyExpanded: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '仅影响此账号访问上游；代理在“网络 / 出口代理”中维护',
+            style: TextStyle(fontSize: 12, color: t.dim),
+          ),
+          const SizedBox(height: 12),
+          if (_egressError != null) ...[
+            ErrorPanel(error: _egressError!, onRetry: _loadEgressProxies),
+            const SizedBox(height: 12),
+          ],
+          StyledDropdownFormField(
+            key: const ValueKey('account-egress-proxy'),
+            value: _proxyId,
+            enabled: !_egressLoading,
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+            options: [
+              '',
+              for (final profile in _egressProxies) profile.id,
+              if (!known) _proxyId,
+            ],
+            labelOf: (id) {
+              if (id.isEmpty) return '直连';
+              for (final profile in _egressProxies) {
+                if (profile.id == id) {
+                  final kind = profile.isFixed ? profile.scheme.toUpperCase() : '订阅节点';
+                  return '${profile.name}（$kind）';
+                }
+              }
+              return '代理不存在（$id）';
+            },
+            onChanged: (value) => setState(() {
+              _proxyId = value ?? '';
+              _markDirty();
+            }),
+          ),
+          if (_egressLoading) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(minHeight: 2),
+          ],
+          if (_proxyId.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              !known
+                  ? '代理不存在，请重新选择；保存前不会自动改为直连'
+                  : '${selected?.isFixed ?? initial?.egress?.kind == 'fixed' ? '固定代理' : '订阅节点'} · $summary',
+              style: TextStyle(
+                fontSize: 12,
+                color: unavailable ? t.danger : t.dim,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '当前配置失效时将报错，不会自动直连',
+              style: TextStyle(fontSize: 12, color: t.faint),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _quotaSection() {
     return CollapsibleSection(

@@ -165,6 +165,15 @@ type transport struct {
 	base, kiroBase http.RoundTripper
 }
 
+func (t *transport) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+	if _, cloned := t.base.(*http.Transport); cloned {
+		t.kiroBase.(interface{ CloseIdleConnections() }).CloseIdleConnections()
+	}
+}
+
 // NewTransport adapts only requests explicitly marked HeaderProvider=kiro.
 func NewTransport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {

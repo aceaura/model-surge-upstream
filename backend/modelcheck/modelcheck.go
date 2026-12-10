@@ -55,6 +55,10 @@ type Result struct {
 // Check 对解析好的目标发一次最小探测请求。target 由调用方组装
 // （httpapi 直接从 model+account 构造，跳过启用态校验）。
 func Check(ctx context.Context, target resolve.ResolvedTarget) Result {
+	return CheckWithTransport(ctx, target, nil)
+}
+
+func CheckWithTransport(ctx context.Context, target resolve.ResolvedTarget, rt http.RoundTripper) Result {
 	suffix, body, err := probeRequest(target)
 	if err != nil {
 		return Result{Error: err.Error()}
@@ -88,7 +92,10 @@ func Check(ctx context.Context, target resolve.ResolvedTarget) Result {
 		"probe:"+target.ModelID+":"+target.Protocol, req.Header)
 
 	start := time.Now()
-	resp, err := (&http.Client{Transport: kiro.NewTransport(nil)}).Do(req)
+	if rt == nil {
+		rt = kiro.NewTransport(nil)
+	}
+	resp, err := (&http.Client{Transport: rt}).Do(req)
 	latency := time.Since(start)
 	if err != nil {
 		// 网络级失败：DNS、拒连、TLS、超时都落到这里（CC Switch 同款判据）。
@@ -121,6 +128,10 @@ func Check(ctx context.Context, target resolve.ResolvedTarget) Result {
 // 时延是 TTFB：Do 返回（响应头到达）即停表，不读 body——与 Check 读完
 // body 再停表不同，那里要读 snippet 做错误说明，这里不需要。
 func Reachability(ctx context.Context, baseURL string) Result {
+	return ReachabilityWithTransport(ctx, baseURL, nil)
+}
+
+func ReachabilityWithTransport(ctx context.Context, baseURL string, rt http.RoundTripper) Result {
 	url := strings.TrimSpace(baseURL)
 	if url == "" {
 		return Result{Error: "base_url 为空"}
@@ -135,7 +146,7 @@ func Reachability(ctx context.Context, baseURL string) Result {
 	}
 
 	start := time.Now()
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := (&http.Client{Transport: rt}).Do(req)
 	latency := time.Since(start)
 	if err != nil {
 		// 网络级失败：DNS、拒连、TLS、超时都落到这里（CC Switch 同款判据）。

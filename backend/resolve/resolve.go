@@ -27,6 +27,7 @@ import (
 // Defaults 与 Overrides 不在此合并：缺失才填与强制压盖语义不同，
 // 由转发或对话服务在构造上游请求体时分别施加。
 type ResolvedTarget struct {
+	ProxyID     string            `json:"proxy_id,omitempty"`
 	ModelID     string            `json:"model_id"`
 	Account     string            `json:"account"`
 	ProviderID  string            `json:"provider_id"`
@@ -183,6 +184,7 @@ func (r *Resolver) Resolve(ctx context.Context, modelID string) (ResolvedTarget,
 	}
 
 	return ResolvedTarget{
+		ProxyID:          acc.ProxyID,
 		ModelID:          m.ID,
 		Account:          acc.Name,
 		ProviderID:       spec.ID,

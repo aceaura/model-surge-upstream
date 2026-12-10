@@ -11,6 +11,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -775,6 +776,55 @@ func TestNativeThinkingAndSignature(t *testing.T) {
 			} else if !strings.Contains(string(data), `"reasoning_content":"think"`) {
 				t.Fatal(string(data))
 			}
+		}
+	}
+}
+
+func TestTransportCloseIdleConnectionsClosesBaseAndKiroClone(t *testing.T) {
+	var closed atomic.Int32
+	closedC := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/plain" {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(joinedFrames(frame("assistantResponseEvent", object{"content": "ok"}), endFrame()))
+	}))
+	defer server.Close()
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed.Add(1)
+			closedC <- struct{}{}
+		}
+	}
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.Proxy = nil
+	transport := NewTransport(base)
+	defer transport.(interface{ CloseIdleConnections() }).CloseIdleConnections()
+
+	plain, _ := http.NewRequest(http.MethodGet, server.URL+"/plain", nil)
+	plain.Header.Set(HeaderProvider, "other")
+	response, err := transport.RoundTrip(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	tb := testing.TB(t)
+	response, err = transport.RoundTrip(clientRequest(&tb, server.URL, "openai", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+
+	transport.(interface{ CloseIdleConnections() }).CloseIdleConnections()
+	for range 2 {
+		select {
+		case <-closedC:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("idle connections closed=%d, want 2", closed.Load())
 		}
 	}
 }

@@ -61,9 +61,16 @@ type flight struct {
 	kiro  bool
 }
 
+// Egress 按账号出口选择可复用的上游 Transport。由 egress.Pool 实现，
+// 局部接口避免令牌刷新包依赖出口子系统。
+type Egress interface {
+	RoundTripper(proxyID string) (http.RoundTripper, error)
+}
+
 type Manager struct {
 	store    Store
 	client   *http.Client
+	egress   Egress
 	tokenURL string
 	clientID string
 
@@ -78,8 +85,14 @@ type Manager struct {
 	kiroCredentials map[string]credential.Credential
 }
 
-func NewManager(store Store) *Manager {
-	return newManager(store, http.DefaultClient, TokenURL, ClientID)
+// NewManager 接收可选 Egress；未注入时保留原有 DefaultClient 行为，
+// newManager 测试入口也继续使用显式 client 而不经过出口选择。
+func NewManager(store Store, egress ...Egress) *Manager {
+	m := newManager(store, http.DefaultClient, TokenURL, ClientID)
+	if len(egress) > 0 {
+		m.egress = egress[0]
+	}
+	return m
 }
 
 func newManager(store Store, client *http.Client, tokenURL, clientID string) *Manager {
@@ -93,6 +106,25 @@ func newManager(store Store, client *http.Client, tokenURL, clientID string) *Ma
 		reauth:          map[string]bool{},
 		kiroCredentials: map[string]credential.Credential{},
 	}
+}
+
+// clientFor 为一次刷新固定账号出口。只浅拷贝基础 client，请求期不改写共享
+// client；无 Egress 时原样返回测试注入或默认 client。
+func (m *Manager) clientFor(acc account.Account) (*http.Client, error) {
+	if m.egress == nil {
+		return m.client, nil
+	}
+	rt, err := m.egress.RoundTripper(acc.ProxyID)
+	if err != nil {
+		return nil, err
+	}
+	base := m.client
+	if base == nil {
+		base = http.DefaultClient
+	}
+	client := *base
+	client.Transport = rt
+	return &client, nil
 }
 
 // AccessToken 返回 acc 当前可用的 access_token。凭据不是 oauth_refresh
@@ -186,8 +218,12 @@ type tokenResponse struct {
 }
 
 func (m *Manager) refresh(ctx context.Context, acc account.Account, f *flight) (string, error) {
+	client, err := m.clientFor(acc)
+	if err != nil {
+		return "", err
+	}
 	if acc.Credential.Kind == provider.CredKiroRefresh {
-		return m.refreshKiro(ctx, acc, f)
+		return m.refreshKiro(ctx, client, acc, f)
 	}
 	// form 编码:sub2api/new-api/cc-switch 三家生产实现一致,JSON 编码未见实证。
 	form := url.Values{
@@ -206,7 +242,7 @@ func (m *Manager) refresh(ctx context.Context, acc account.Account, f *flight) (
 	req.Header.Set("originator", Originator)
 	req.Header.Set("User-Agent", Originator+"/"+ClientVersion)
 
-	resp, err := m.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("oauth: refresh request failed: %w", err)
 	}

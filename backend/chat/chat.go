@@ -292,6 +292,7 @@ type Service struct {
 	resolver    Resolver
 	record      UsageRecorder
 	invalidator TokenInvalidator
+	egress      Egress
 }
 
 // UsageRecord 对话一轮补全的旁路用量记录：成功失败都记。
@@ -309,6 +310,11 @@ type UsageRecorder func(ctx context.Context, rec UsageRecord)
 // NewService 组装对话服务。
 func NewService(repo *Repo, resolver Resolver, record UsageRecorder) *Service {
 	return &Service{repo: repo, resolver: resolver, record: record}
+}
+
+func (s *Service) WithEgress(v Egress) *Service {
+	s.egress = v
+	return s
 }
 
 func (s *Service) WithTokenInvalidator(invalidator TokenInvalidator) *Service {
@@ -407,7 +413,7 @@ func (s *Service) Send(ctx context.Context, sessionID, modelID, content, effortL
 func (s *Service) complete(ctx context.Context, target resolve.ResolvedTarget, modelID, sessionKey, effortLevel string, history []Message) (string, resolve.ResolvedTarget, error) {
 	start := time.Now()
 	isKiro := target.ProviderID == kiro.ProviderID
-	reply, u, status, err := Complete(ctx, target, sessionKey, effortLevel, history)
+	reply, u, status, err := CompleteWithEgress(ctx, target, sessionKey, effortLevel, history, s.egress)
 	safeError := "Kiro upstream completion failed"
 	if isKiro && status == http.StatusForbidden && s.invalidator != nil {
 		token := ""
@@ -424,7 +430,7 @@ func (s *Service) complete(ctx context.Context, target resolve.ResolvedTarget, m
 			safeError = "resolve Kiro model after token invalidation failed"
 		} else {
 			target = fresh
-			reply, u, status, err = Complete(ctx, target, sessionKey, effortLevel, history)
+			reply, u, status, err = CompleteWithEgress(ctx, target, sessionKey, effortLevel, history, s.egress)
 		}
 	}
 	if isKiro && err != nil {

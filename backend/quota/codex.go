@@ -21,7 +21,7 @@ import (
 // codexUsageURL 是包级变量而非常量:测试桩上游时替换为 httptest 地址。
 var codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
-func codexMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.Account) ([]Meter, error) {
+func codexMeters(ctx context.Context, q *Quota, client *http.Client, spec provider.Spec, acc account.Account) ([]Meter, error) {
 	if q.tokens == nil {
 		return nil, apperr.New(apperr.QuotaUnavailable, "codex quota requires a token source")
 	}
@@ -48,7 +48,7 @@ func codexMeters(ctx context.Context, q *Quota, spec provider.Spec, acc account.
 	} {
 		req.Header.Set(k, v)
 	}
-	body, _, err := q.do(req)
+	body, _, err := q.do(client, req)
 	if err != nil {
 		return nil, err
 	}

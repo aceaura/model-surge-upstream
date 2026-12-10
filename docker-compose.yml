@@ -46,6 +46,10 @@ services:
       # 密钥必须从环境传入，无默认值：缺失时服务启动即失败。
       MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
       MSU_LISTEN: ":12344"
+      MSU_EGRESS_DIR: /var/lib/msu/egress
+      MSU_MIHOMO_BIN: /usr/local/bin/mihomo
+    volumes:
+      - egress-data:/var/lib/msu/egress
     ports:
       - "12344:12344"
       # 代理转发面默认端口。该端口运行期可在管理面修改；改成非默认值时
@@ -59,6 +63,8 @@ services:
         condition: service_healthy
 
 volumes:
+  egress-data:
+    name: model-surge-upstream-egress-data
   pgsql-config:
     name: model-surge-upstream-pgsql-config
     external: true
