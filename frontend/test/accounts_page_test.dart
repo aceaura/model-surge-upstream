@@ -65,6 +65,7 @@ Future<List<Map<String, dynamic>>> pumpTogglePage(
   WidgetTester tester, {
   required bool enabled,
   required int modelCount,
+  String proxyId = '',
 }) async {
   final updates = <Map<String, dynamic>>[];
   var currentEnabled = enabled;
@@ -75,6 +76,7 @@ Future<List<Map<String, dynamic>>> pumpTogglePage(
         'base_url': 'https://api.deepseek.com',
         'headers': <String, dynamic>{},
         'enabled': currentEnabled,
+        'proxy_id': proxyId,
       };
   final client = ApiClient(
     baseUrl: 'http://127.0.0.1:8080',
@@ -647,6 +649,99 @@ void main() {
     expect(accountsCalls, 2); // 激活沿重拉一次
   });
 
+  for (final inUse in [false, true]) {
+    testWidgets('删除账号后清理代理，共享引用保留=$inUse', (tester) async {
+      var accountDeleted = false;
+      var proxyDeletes = 0;
+      final accountJson = {
+        'name': 'ds-1',
+        'provider_id': 'deepseek.global.api.standard',
+        'credential': {'kind': 'api_key', 'api_key': 'k'},
+        'base_url': 'https://ds.example.com',
+        'headers': <String, dynamic>{},
+        'enabled': true,
+        'proxy_id': 'px_1',
+      };
+      final client = ApiClient(
+        baseUrl: 'http://127.0.0.1:8080',
+        adminKey: 'adm',
+        httpClient: MockClient((request) async {
+          final path = request.url.path;
+          if (path == '/admin/accounts' && request.method == 'GET') {
+            return http.Response(
+              jsonEncode({'accounts': accountDeleted ? [] : [accountJson]}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/admin/providers') {
+            return http.Response(
+              jsonEncode({'providers': []}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/admin/accounts/ds-1' && request.method == 'GET') {
+            return http.Response(
+              jsonEncode({'account': accountJson, 'model_count': 0}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/admin/accounts/ds-1' && request.method == 'DELETE') {
+            accountDeleted = true;
+            return http.Response(
+              jsonEncode({'deleted_models': []}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path == '/admin/egress/proxies/px_1' &&
+              request.method == 'DELETE') {
+            proxyDeletes++;
+            if (inUse) {
+              return http.Response(
+                jsonEncode({
+                  'error': {
+                    'code': 'in_use',
+                    'message': 'proxy profile is in use',
+                    'refs': ['other'],
+                  },
+                }),
+                409,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response('', 204);
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: AccountsPage(
+            client: client,
+            onOpenSettings: () {},
+            onOpenModels: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      expect(accountDeleted, isTrue);
+      expect(proxyDeletes, 1);
+      expect(find.textContaining('已删除账号 ds-1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
+
   testWidgets('停用账号选择仅关闭账号时保留模型状态', (tester) async {
     final updates = await pumpTogglePage(tester, enabled: true, modelCount: 2);
     await tester.tap(find.byType(Switch));
@@ -709,13 +804,19 @@ void main() {
     expect(updates, isEmpty, reason: 'X 等同取消,账号保持原状不提交');
   });
 
-  testWidgets('启用无模型账号不弹框', (tester) async {
-    final updates = await pumpTogglePage(tester, enabled: false, modelCount: 0);
+  testWidgets('启用无模型账号不弹框且保留代理绑定', (tester) async {
+    final updates = await pumpTogglePage(
+      tester,
+      enabled: false,
+      modelCount: 0,
+      proxyId: 'px_1',
+    );
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(updates, hasLength(1));
     expect(updates.single['enabled'], isTrue);
     expect(updates.single.containsKey('update_models'), isFalse);
+    expect(updates.single['proxy_id'], 'px_1');
   });
 }

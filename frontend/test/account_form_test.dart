@@ -231,14 +231,61 @@ ApiClient egressClient(List<Map<String, dynamic>> profiles, {List<String>? captu
       baseUrl: 'http://127.0.0.1:8080',
       adminKey: 'adm',
       httpClient: MockClient((req) async {
-        if (req.url.path == '/admin/egress/proxies') {
+        final path = req.url.path;
+        if (req.method == 'GET' && path == '/admin/egress/proxies') {
           return http.Response(
             jsonEncode({'proxies': profiles}),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }
+        if (req.method == 'GET' && path.startsWith('/admin/egress/proxies/')) {
+          final id = path.split('/').last;
+          final profile = profiles.where((p) => p['id'] == id).firstOrNull;
+          if (profile == null) return http.Response('not found', 404);
+          return http.Response(
+            jsonEncode({'proxy': profile}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
         captured?.add(req.body);
+        if (req.method == 'POST' && path == '/admin/egress/proxies') {
+          final draft = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'proxy': {
+                ...draft,
+                'id': 'px_created',
+                'has_password': (draft['password'] as String? ?? '').isNotEmpty,
+                'account_count': 0,
+              },
+            }),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'PUT' && path.startsWith('/admin/egress/proxies/')) {
+          final draft = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'proxy': {
+                ...draft,
+                'id': path.split('/').last,
+                'has_password': true,
+                'account_count': 1,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'DELETE') {
+          return http.Response('', 204);
+        }
+        final accountBody = req.method == 'PUT' || req.method == 'POST'
+            ? jsonDecode(req.body) as Map<String, dynamic>
+            : <String, dynamic>{};
         return http.Response(
           jsonEncode({
             'account': {
@@ -247,9 +294,11 @@ ApiClient egressClient(List<Map<String, dynamic>> profiles, {List<String>? captu
               'credential': {'kind': 'api_key', 'api_key': 'k'},
               'base_url': 'https://ds.example.com',
               'enabled': true,
+              'proxy_id': accountBody['proxy_id'] ?? '',
             },
           }),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }),
     );
@@ -261,6 +310,9 @@ const fixedEgress = <String, dynamic>{
   'scheme': 'http',
   'host': '127.0.0.1',
   'port': 17890,
+  'username': 'alice',
+  'has_password': true,
+  'account_count': 1,
   'summary': 'http://127.0.0.1:17890',
   'status': 'ready',
 };
@@ -303,6 +355,34 @@ Future<void> pumpForm(
 
 String fieldText(WidgetTester tester, String key) =>
     tester.widget<TextFormField>(find.byKey(ValueKey(key))).controller!.text;
+
+InputDecoration proxyDecoration(WidgetTester tester) => tester
+    .widget<InputDecorator>(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('account-proxy-address')),
+            matching: find.byType(InputDecorator),
+          )
+          .first,
+    )
+    .decoration;
+
+Future<void> selectProxyScheme(WidgetTester tester, String label) async {
+  final dropdown = find.byKey(const ValueKey('account-proxy-scheme'));
+  await tester.ensureVisible(dropdown);
+  await tester.pumpAndSettle();
+  await tester.tap(dropdown);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label, skipOffstage: false).last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> enterProxyAddress(WidgetTester tester, String value) async {
+  final field = find.byKey(const ValueKey('account-proxy-address'));
+  await tester.ensureVisible(field);
+  await tester.enterText(field, value);
+  await tester.pumpAndSettle();
+}
 
 /// 级联从上至下逐级点选(厂商→计费模式→服务区域→服务类型)。
 /// 服务类型级对所有组渲染:Standard 单选项组自动落定且禁用,不传 plan;
@@ -1625,114 +1705,213 @@ void main() {
     );
   });
 
+  Account accountWithProxy([String scheme = 'http']) => Account.fromJson({
+    ...account.toJson(),
+    'proxy_id': scheme == 'http' ? 'px_fixed' : 'px_failed',
+    'egress': {
+      'name': '办公线',
+      'kind': 'fixed',
+      'summary': '$scheme://127.0.0.1:17890',
+      'status': 'ready',
+    },
+  });
+
   for (final source in ['edit', 'copy']) {
-    testWidgets('egress $source prefills the saved named proxy', (tester) async {
-      final initial = Account.fromJson({
-        ...account.toJson(),
-        'proxy_id': 'px_fixed',
-        'egress': {
-          'name': '办公线',
-          'kind': 'fixed',
-          'summary': 'http://127.0.0.1:17890',
-          'status': 'ready',
-        },
-      });
-      final client = egressClient([fixedEgress]);
-      expect((await client.listEgressProxies()).single.name, '办公线');
+    testWidgets('egress $source prefills inline proxy fields', (tester) async {
       await pumpForm(
         tester,
-        client: client,
-        editing: source == 'edit' ? initial : null,
-        copyFrom: source == 'copy' ? initial : null,
+        client: egressClient([fixedEgress]),
+        editing: source == 'edit' ? accountWithProxy() : null,
+        copyFrom: source == 'copy' ? accountWithProxy() : null,
       );
 
       final dropdown = tester.widget<StyledDropdownFormField>(
-        find.byKey(const ValueKey('account-egress-proxy')),
+        find.byKey(const ValueKey('account-proxy-scheme')),
       );
-      expect(dropdown.initialValue, 'px_fixed');
+      expect(dropdown.initialValue, 'http');
       final rendered = tester.widget<StyledDropdown>(
         find.descendant(
-          of: find.byKey(const ValueKey('account-egress-proxy')),
+          of: find.byKey(const ValueKey('account-proxy-scheme')),
           matching: find.byType(StyledDropdown),
         ),
       );
-      expect(rendered.options, ['', 'px_fixed']);
-      expect(rendered.value, 'px_fixed');
-      expect(rendered.labelOf!('px_fixed'), '办公线（HTTP）');
-      expect(find.text('固定代理 · http://127.0.0.1:17890'), findsOneWidget);
+      expect(rendered.options, const ['', 'http', 'socks5']);
+      expect(fieldText(tester, 'account-proxy-address'), '127.0.0.1:17890');
+      expect(fieldText(tester, 'account-proxy-username'), 'alice');
+      expect(fieldText(tester, 'account-proxy-password'), '');
+      final decoration = proxyDecoration(tester);
+      expect(decoration.prefixText, 'http://');
+      expect(decoration.hintText, isNot(contains('secret')));
     });
   }
 
-  testWidgets('egress selection is dirty and submits proxy_id', (tester) async {
+  testWidgets('egress create defaults to direct without creating a profile', (
+    tester,
+  ) async {
     final captured = <String>[];
-    await pumpForm(
-      tester,
-      client: egressClient([fixedEgress], captured: captured),
-      editing: account,
-    );
-    final dropdown = find.byKey(const ValueKey('account-egress-proxy'));
-    await tester.ensureVisible(dropdown);
-    await tester.pumpAndSettle();
-    await tester.tap(dropdown);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('办公线（HTTP）', skipOffstage: false).last);
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
-    await tester.pumpAndSettle();
-    expect(find.text('有未保存的修改'), findsOneWidget);
-    await tester.tap(find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.widgetWithText(FilledButton, '保存'),
-    ));
-    await tester.pumpAndSettle();
-    expect(jsonDecode(captured.last)['proxy_id'], 'px_fixed');
-  });
-
-  testWidgets('egress create defaults to direct and submits empty proxy_id', (tester) async {
-    final captured = <String>[];
-    await pumpForm(
-      tester,
-      client: egressClient([fixedEgress], captured: captured),
-    );
+    await pumpForm(tester, client: egressClient([], captured: captured));
     await selectCascade(tester, vendor: 'Kiro', billing: '订阅', region: '全球');
     await enterKiroField(tester, 'account-name', 'kiro-egress');
     await enterKiroField(tester, 'account-refresh-token', 'rt-new');
     final dropdown = tester.widget<StyledDropdownFormField>(
-      find.byKey(const ValueKey('account-egress-proxy')),
+      find.byKey(const ValueKey('account-proxy-scheme')),
     );
     expect(dropdown.initialValue, '');
+    expect(find.byKey(const ValueKey('account-proxy-address')), findsNothing);
     await tester.ensureVisible(find.widgetWithText(FilledButton, '创建'));
     await tester.tap(find.widgetWithText(FilledButton, '创建'));
     await tester.pumpAndSettle();
+    expect(captured, hasLength(1));
     expect(jsonDecode(captured.single)['proxy_id'], '');
   });
 
-  testWidgets('egress create submits the selected named proxy', (tester) async {
-    final captured = <String>[];
-    await pumpForm(
-      tester,
-      client: egressClient([fixedEgress], captured: captured),
+  testWidgets('proxy scheme switches only the fixed prefix', (tester) async {
+    await pumpForm(tester);
+    await selectProxyScheme(tester, 'HTTP');
+    await enterProxyAddress(tester, 'proxy.example:17890');
+    expect(
+      proxyDecoration(tester)
+          .prefixText,
+      'http://',
     );
+    await selectProxyScheme(tester, 'SOCKS5');
+    expect(fieldText(tester, 'account-proxy-address'), 'proxy.example:17890');
+    expect(
+      proxyDecoration(tester)
+          .prefixText,
+      'socks5://',
+    );
+    await enterProxyAddress(tester, 'http://proxy.example:17890');
+    expect(find.text('协议头已固定，请勿重复输入 scheme://'), findsOneWidget);
+  });
+
+  for (final (value, error) in [
+    ('proxy.example', '请输入有效的 host:port'),
+    ('proxy.example:0', '端口须为 1–65535 的整数'),
+    ('proxy.example:65536', '端口须为 1–65535 的整数'),
+    ('proxy.example:17890/path', '代理地址不能包含路径、查询参数或片段'),
+    ('alice:secret@proxy.example:17890', '认证信息请填写下方用户名和密码'),
+  ]) {
+    testWidgets('invalid proxy address $value is rejected', (tester) async {
+      await pumpForm(tester);
+      await selectProxyScheme(tester, 'HTTP');
+      await enterProxyAddress(tester, value);
+      expect(find.text(error), findsOneWidget);
+    });
+  }
+
+  testWidgets('egress create saves inline profile then binds account', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(tester, client: egressClient([], captured: captured));
     await selectCascade(tester, vendor: 'Kiro', billing: '订阅', region: '全球');
     await enterKiroField(tester, 'account-name', 'kiro-egress');
     await enterKiroField(tester, 'account-refresh-token', 'rt-new');
     tester.view.physicalSize = const Size(1200, 1600);
     await tester.pumpAndSettle();
-    final dropdown = find.byKey(const ValueKey('account-egress-proxy'));
-    await tester.ensureVisible(dropdown);
-    await tester.pumpAndSettle();
-    await tester.tap(dropdown);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('办公线（HTTP）', skipOffstage: false).last);
-    await tester.pumpAndSettle();
+    await selectProxyScheme(tester, 'HTTP');
+    await enterProxyAddress(tester, 'proxy.example:17890');
+    await enterKiroField(tester, 'account-proxy-username', 'alice');
+    await enterKiroField(tester, 'account-proxy-password', 'secret');
     await tester.ensureVisible(find.widgetWithText(FilledButton, '创建'));
     await tester.tap(find.widgetWithText(FilledButton, '创建'));
     await tester.pumpAndSettle();
+
+    expect(captured, hasLength(2));
+    final profile = jsonDecode(captured[0]) as Map<String, dynamic>;
+    expect(profile['scheme'], 'http');
+    expect(profile['host'], 'proxy.example');
+    expect(profile['port'], 17890);
+    expect(profile['username'], 'alice');
+    expect(profile['password'], 'secret');
+    expect(jsonDecode(captured[1])['proxy_id'], 'px_created');
+  });
+
+  testWidgets('editing socks5h normalizes to socks5 and retains password', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      client: egressClient([failedFixedEgress], captured: captured),
+      editing: accountWithProxy('socks5h'),
+    );
+    final dropdown = tester.widget<StyledDropdownFormField>(
+      find.byKey(const ValueKey('account-proxy-scheme')),
+    );
+    expect(dropdown.initialValue, 'socks5');
+    await enterProxyAddress(tester, '127.0.0.1:11080');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    final profile = jsonDecode(captured[0]) as Map<String, dynamic>;
+    expect(profile['scheme'], 'socks5');
+    expect(profile.containsKey('password'), isFalse);
+    expect(jsonDecode(captured[1])['proxy_id'], 'px_failed');
+  });
+
+  testWidgets('unchanged proxy is not rewritten when saving account', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      client: egressClient([fixedEgress], captured: captured),
+      editing: accountWithProxy(),
+    );
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(captured, hasLength(1));
     expect(jsonDecode(captured.single)['proxy_id'], 'px_fixed');
   });
 
-  testWidgets('egress load failure retains saved choice and retries', (tester) async {
+  testWidgets('editing shared proxy creates an account-owned copy', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    final shared = {...fixedEgress, 'account_count': 2};
+    await pumpForm(
+      tester,
+      client: egressClient([shared], captured: captured),
+      editing: accountWithProxy(),
+    );
+    await enterProxyAddress(tester, '127.0.0.1:18890');
+    await enterKiroField(tester, 'account-proxy-password', 'new-secret');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(captured, hasLength(3));
+    final profile = jsonDecode(captured[0]) as Map<String, dynamic>;
+    expect(profile['name'], 'ds-1');
+    expect(profile['port'], 18890);
+    expect(profile['password'], 'new-secret');
+    expect(jsonDecode(captured[1])['proxy_id'], 'px_created');
+    expect(captured[2], isEmpty);
+  });
+
+  testWidgets('switching to direct unbinds before deleting old profile', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      client: egressClient([fixedEgress], captured: captured),
+      editing: accountWithProxy(),
+    );
+    await selectProxyScheme(tester, '不使用代理（直连）');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(captured, hasLength(2));
+    expect(jsonDecode(captured[0])['proxy_id'], '');
+    expect(captured[1], isEmpty);
+  });
+
+  testWidgets('egress load failure cannot silently save as direct', (tester) async {
     var loads = 0;
     final client = ApiClient(
       baseUrl: 'http://127.0.0.1:8080',
@@ -1741,50 +1920,83 @@ void main() {
         loads++;
         if (loads == 1) return http.Response('temporary', 500);
         return http.Response(
-          jsonEncode({'proxies': [fixedEgress]}),
+          jsonEncode({'proxy': fixedEgress}),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }),
     );
-    final initial = Account.fromJson({
-      ...account.toJson(),
-      'proxy_id': 'px_fixed',
-      'egress': {
-        'name': '办公线',
-        'kind': 'fixed',
-        'summary': 'http://127.0.0.1:17890',
-        'status': 'ready',
-      },
-    });
-    await pumpForm(tester, client: client, editing: initial);
-
-    expect(find.text('代理不存在（px_fixed）'), findsOneWidget);
+    await pumpForm(tester, client: client, editing: accountWithProxy());
     expect(find.text('请求失败'), findsOneWidget);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(loads, 1, reason: '未加载原代理时保存被拦截，不发账号更新');
     await tester.ensureVisible(find.widgetWithText(FilledButton, '重试'));
     await tester.tap(find.widgetWithText(FilledButton, '重试'));
     await tester.pumpAndSettle();
     expect(loads, 2);
-    expect(find.text('办公线（HTTP）'), findsOneWidget);
-    expect(find.text('代理不存在（px_fixed）'), findsNothing);
+    expect(fieldText(tester, 'account-proxy-address'), '127.0.0.1:17890');
+    await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('failed fixed egress stays selected with a red warning', (tester) async {
-    final initial = Account.fromJson({...account.toJson(), 'proxy_id': 'px_failed'});
-    await pumpForm(
-      tester,
-      client: egressClient([failedFixedEgress]),
-      editing: initial,
+  testWidgets('Proxy import fills account inline fields with socks5', (
+    tester,
+  ) async {
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      adminKey: 'adm',
+      httpClient: MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'egresses': [
+              {
+                'id': 'remote-1',
+                'name': '东京 · node-a',
+                'endpoint': {
+                  'http_url': 'http://alice:secret@proxy.example:18080',
+                  'socks5_url': 'socks5h://alice:secret@proxy.example:11080',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
     );
-
-    await tester.ensureVisible(find.byKey(const ValueKey('account-egress-proxy')));
+    await pumpForm(tester, client: client);
+    await tester.ensureVisible(find.byKey(const ValueKey('account-proxy-import')));
+    await tester.tap(find.byKey(const ValueKey('account-proxy-import')));
     await tester.pumpAndSettle();
-    expect(find.text('香港固定（SOCKS5H）'), findsOneWidget);
-    final warning = tester.widget<Text>(
-      find.text('固定代理 · socks5h://127.0.0.1:1080'),
+    await tester.enterText(
+      find.byKey(const ValueKey('egress-import-address')),
+      'http://127.0.0.1:8190',
     );
-    expect(warning.style?.color, tester.element(find.byType(AccountForm)).tokens.danger);
-    expect(find.text('当前配置失效时将报错，不会自动直连'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('egress-import-key')),
+      'proxy-admin',
+    );
+    await tester.tap(find.byKey(const ValueKey('egress-import-load')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('egress-import-scheme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SOCKS5').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('egress-import-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(fieldText(tester, 'account-proxy-address'), 'proxy.example:11080');
+    expect(fieldText(tester, 'account-proxy-username'), 'alice');
+    expect(fieldText(tester, 'account-proxy-password'), 'secret');
+    expect(
+      proxyDecoration(tester)
+          .prefixText,
+      'socks5://',
+    );
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('有未保存的修改'), findsOneWidget);
   });
 
   testWidgets('basic info section defaults expanded with config subtitle', (

@@ -180,8 +180,8 @@ class _EgressProxyImportDialogState extends State<EgressProxyImportDialog> {
             StyledDropdownFormField(
               key: const ValueKey('egress-import-scheme'),
               value: _scheme,
-              options: const ['http', 'socks5h'],
-              labelOf: (value) => value == 'http' ? 'HTTP' : 'SOCKS5H',
+              options: const ['http', 'socks5'],
+              labelOf: (value) => value == 'http' ? 'HTTP' : 'SOCKS5',
               decoration: const InputDecoration(
                 labelText: '导入协议',
                 border: OutlineInputBorder(),

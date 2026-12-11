@@ -19,7 +19,7 @@ class _TestSettingsStore extends SettingsStore {
 }
 
 void main() {
-  testWidgets('侧栏网络分组仅保留出口代理并可点击切页', (tester) async {
+  testWidgets('侧栏无独立出口代理入口且设置仍可达', (tester) async {
     SharedPreferences.setMockInitialValues(const {});
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -76,15 +76,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('管理'), findsOneWidget);
-    expect(find.text('网络'), findsOneWidget);
+    expect(find.text('网络'), findsNothing);
     expect(find.text('系统'), findsOneWidget);
-    expect(find.text('出口代理'), findsOneWidget);
+    expect(find.text('出口代理'), findsNothing);
     expect(find.text('代理订阅'), findsNothing);
-
-    await tester.tap(find.text('出口代理'));
-    await tester.pumpAndSettle();
-    expect(find.text('出口代理'), findsNWidgets(2));
-    expect(find.textContaining('为每个上游账号选择独立固定出口'), findsOneWidget);
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();

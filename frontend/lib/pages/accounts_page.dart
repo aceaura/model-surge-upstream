@@ -211,6 +211,7 @@ class _AccountsPageState extends State<AccountsPage> {
         name: account.name,
         enabled: enabled,
         updateModels: updateModels,
+        proxyId: account.proxyId,
       );
       _reload();
     } catch (e) {
@@ -244,9 +245,27 @@ class _AccountsPageState extends State<AccountsPage> {
 
     try {
       final deleted = await widget.client.deleteAccount(account.name);
+      Object? proxyCleanupError;
+      if (account.proxyId.isNotEmpty) {
+        try {
+          await widget.client.deleteEgressProxy(account.proxyId);
+        } on InUseException {
+          // 其他账号仍在使用同一代理时保留。
+        } catch (e) {
+          proxyCleanupError = e;
+        }
+      }
       if (!mounted) return;
-      TopToast.show(
-          context, '已删除账号 ${account.name}，级联删除 ${deleted.length} 个模型');
+      if (proxyCleanupError != null) {
+        TopToast.show(
+          context,
+          '账号已删除，但原代理配置清理失败：${describeError(proxyCleanupError)}',
+          error: true,
+        );
+      } else {
+        TopToast.show(
+            context, '已删除账号 ${account.name}，级联删除 ${deleted.length} 个模型');
+      }
       _reload();
     } catch (e) {
       if (mounted) showError(context, e);

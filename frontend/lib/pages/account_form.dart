@@ -14,6 +14,7 @@ import '../ui/provider_avatar.dart';
 import '../ui/styled_dropdown.dart';
 import '../ui/unsaved_changes.dart';
 import '../ui/top_toast.dart';
+import 'egress_proxy_import_dialog.dart';
 
 /// 本机用户目录(Windows 取 USERPROFILE,其余取 HOME)。
 String userHomeDir() =>
@@ -369,9 +370,16 @@ class _AccountFormState extends State<AccountForm> {
   );
 
   late String _proxyId = _editing?.proxyId ?? widget.copyFrom?.proxyId ?? '';
-  List<ProxyProfile> _egressProxies = [];
+  late String? _proxyScheme = _proxyId.isEmpty ? '' : null;
+  final _proxyAddress = TextEditingController();
+  final _proxyUsername = TextEditingController();
+  final _proxyPassword = TextEditingController();
+  ProxyProfile? _loadedProxy;
   Object? _egressError;
   bool _egressLoading = false;
+  bool _proxyTouched = false;
+  bool _clearProxyPassword = false;
+  bool _showProxyPassword = false;
 
   bool _revealKey = false;
   // 眼睛从管理面拉回的密钥原文:再点隐藏时若框内仍是这个自动填入值
@@ -389,6 +397,14 @@ class _AccountFormState extends State<AccountForm> {
   }
 
   bool get _isEdit => _editing != null;
+
+  bool get _proxyShared =>
+      _isEdit && (_loadedProxy?.accountCount ?? 0) > 1;
+
+  bool get _proxyNeedsWrite =>
+      !_isEdit ||
+      _proxyTouched ||
+      ((_loadedProxy?.scheme == 'socks5h') && !_proxyShared);
 
   QuotaSettings? get _initialSettings =>
       _editing?.quotaSettings ?? widget.copyFrom?.quotaSettings;
@@ -412,25 +428,46 @@ class _AccountFormState extends State<AccountForm> {
       _baseUrl,
       _quotaInterval,
       _quotaStopInterval,
+      _proxyAddress,
+      _proxyUsername,
+      _proxyPassword,
     ]) {
       c.addListener(_markDirty);
     }
-    _loadEgressProxies();
+    _loadEgressProxy();
   }
 
-  Future<void> _loadEgressProxies() async {
-    if (_egressLoading) return;
+  Future<void> _loadEgressProxy() async {
+    if (_egressLoading || _proxyId.isEmpty) return;
     setState(() {
       _egressLoading = true;
       _egressError = null;
     });
     try {
-      final profiles = await widget.client.listEgressProxies();
-      if (!mounted) return;
-      setState(() => _egressProxies = profiles);
+      final profile = await widget.client.getEgressProxy(_proxyId);
+      if (!mounted || _proxyTouched) return;
+      _suppressDirty = true;
+      _proxyAddress.text = profile.host.isEmpty
+          ? ''
+          : '${profile.host.contains(':') ? '[${profile.host}]' : profile.host}:${profile.port}';
+      _proxyUsername.text = profile.username;
+      _proxyPassword.clear();
+      _suppressDirty = false;
+      setState(() {
+        _loadedProxy = profile;
+        _proxyScheme = switch (profile.scheme) {
+          'http' => 'http',
+          'socks5' || 'socks5h' => 'socks5',
+          _ => null,
+        };
+        if (_proxyScheme == null) {
+          _egressError = const FormatException('既有代理协议不受支持，请重新选择 HTTP 或 SOCKS5');
+        }
+      });
     } catch (e) {
       if (mounted) setState(() => _egressError = e);
     } finally {
+      _suppressDirty = false;
       if (mounted) setState(() => _egressLoading = false);
     }
   }
@@ -459,6 +496,9 @@ class _AccountFormState extends State<AccountForm> {
     _baseUrl.dispose();
     _quotaInterval.dispose();
     _quotaStopInterval.dispose();
+    _proxyAddress.dispose();
+    _proxyUsername.dispose();
+    _proxyPassword.dispose();
     super.dispose();
   }
 
@@ -492,6 +532,63 @@ class _AccountFormState extends State<AccountForm> {
     }
     // 新建:级联选定前无提供商,地址留空,选定后自动带默认值
     return '';
+  }
+
+  String? _validateProxyAddress(String? value) {
+    final scheme = _proxyScheme;
+    if (scheme == null || scheme.isEmpty) return null;
+    final address = value?.trim() ?? '';
+    if (address.isEmpty) return '代理地址不能为空';
+    if (RegExp(r'\s').hasMatch(address)) return '代理地址不能包含空白字符';
+    if (RegExp(r'[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(address)) {
+      return '协议头已固定，请勿重复输入 scheme://';
+    }
+    final uri = Uri.tryParse('$scheme://$address');
+    if (uri == null || uri.host.isEmpty || !uri.hasPort) {
+      return '请输入有效的 host:port';
+    }
+    if (uri.port < 1 || uri.port > 65535) return '端口须为 1–65535 的整数';
+    if (uri.userInfo.isNotEmpty) return '认证信息请填写下方用户名和密码';
+    if (uri.path.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+      return '代理地址不能包含路径、查询参数或片段';
+    }
+    return null;
+  }
+
+  Uri? get _parsedProxyAddress {
+    final scheme = _proxyScheme;
+    if (scheme == null || scheme.isEmpty) return null;
+    return Uri.tryParse('$scheme://${_proxyAddress.text.trim()}');
+  }
+
+  String get _proxySummary {
+    final scheme = _proxyScheme;
+    if (_egressLoading) return '正在读取原代理配置';
+    if (scheme == null) return '原代理配置未加载';
+    if (scheme.isEmpty) return '直连';
+    final address = _proxyAddress.text.trim();
+    return address.isEmpty ? '${scheme.toUpperCase()} · 待填写' : '$scheme://$address';
+  }
+
+  Future<void> _importProxy() async {
+    if (_busy || _egressLoading) return;
+    final selection = await showDialog<ProxyImportSelection>(
+      context: context,
+      builder: (_) => EgressProxyImportDialog(client: widget.client),
+    );
+    if (selection == null || !mounted) return;
+    setState(() {
+      _suppressDirty = true;
+      _proxyAddress.text = '${selection.host.contains(':') ? '[${selection.host}]' : selection.host}:${selection.port}';
+      _proxyUsername.text = selection.username;
+      _proxyPassword.text = selection.password;
+      _suppressDirty = false;
+      _proxyScheme = selection.scheme;
+      _proxyTouched = true;
+      _clearProxyPassword = false;
+      _egressError = null;
+      _dirty = true;
+    });
   }
 
   void _resolveProvider() {
@@ -600,43 +697,125 @@ class _AccountFormState extends State<AccountForm> {
         return;
       }
     }
+    final initialProxyId = (_editing ?? widget.copyFrom)?.proxyId ?? '';
+    if (initialProxyId.isNotEmpty &&
+        !_proxyTouched &&
+        (_loadedProxy == null || _egressError != null)) {
+      TopToast.show(context, '原代理配置尚未加载，请重试或主动重新选择协议', error: true);
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _busy = true);
+    String? createdProxyId;
     try {
       // 与提供商默认一致即视为不覆盖,保持"跟随提供商"语义
       final url = _baseUrl.text.trim();
       final baseUrl = url == (_spec?.baseUrl ?? '') ? '' : url;
       final quotaSettings = _quotaSettingsPayload();
       final credential = _credentialPayload();
+      final oldProxyId = _editing?.proxyId ?? '';
+      var proxyId = '';
+      ProxyProfile? savedProxy;
+      final address = _parsedProxyAddress;
+      if (_proxyScheme?.isNotEmpty == true && address != null) {
+        if (!_proxyNeedsWrite && oldProxyId.isNotEmpty) {
+          proxyId = oldProxyId;
+          savedProxy = _loadedProxy;
+        } else {
+          final updateInPlace =
+              _isEdit &&
+              oldProxyId.isNotEmpty &&
+              _loadedProxy != null &&
+              !_proxyShared;
+          final profileName = updateInPlace
+              ? _loadedProxy!.name
+              : _name.text.trim();
+          final password = _clearProxyPassword
+              ? ''
+              : _proxyPassword.text.isEmpty
+              ? (updateInPlace ? null : '')
+              : _proxyPassword.text;
+          if (updateInPlace) {
+            savedProxy = await widget.client.updateEgressProxy(
+              oldProxyId,
+              name: profileName,
+              scheme: _proxyScheme!,
+              host: address.host,
+              port: address.port,
+              username: _proxyUsername.text.trim(),
+              password: password,
+            );
+            proxyId = oldProxyId;
+          } else {
+            savedProxy = await widget.client.createEgressProxy(
+              name: profileName,
+              scheme: _proxyScheme!,
+              host: address.host,
+              port: address.port,
+              username: _proxyUsername.text.trim(),
+              password: password ?? '',
+            );
+            createdProxyId = savedProxy.id;
+            proxyId = savedProxy.id;
+          }
+        }
+      }
       final Account saved;
-      if (_isEdit) {
-        saved = await widget.client.updateAccount(
-          name: _editing!.name,
-          providerId: _providerId,
-          apiKey: _apiKey.text.trim(),
-          baseUrl: baseUrl,
-          headers: _headers,
-          quotaSettings: quotaSettings,
-          proxyId: _proxyId,
-          enabled: _enabled,
-          credential: credential,
-          verifyBailian: verifyBailian,
-        );
-      } else {
-        saved = await widget.client.createAccount(
-          name: _name.text.trim(),
-          providerId: _providerId!,
-          apiKey: _apiKey.text.trim(),
-          baseUrl: baseUrl,
-          headers: _headers,
-          quotaSettings: quotaSettings,
-          proxyId: _proxyId,
-          enabled: _enabled,
-          credential: credential,
-          verifyBailian: verifyBailian,
-        );
+      try {
+        if (_isEdit) {
+          saved = await widget.client.updateAccount(
+            name: _editing!.name,
+            providerId: _providerId,
+            apiKey: _apiKey.text.trim(),
+            baseUrl: baseUrl,
+            headers: _headers,
+            quotaSettings: quotaSettings,
+            proxyId: proxyId,
+            enabled: _enabled,
+            credential: credential,
+            verifyBailian: verifyBailian,
+          );
+        } else {
+          saved = await widget.client.createAccount(
+            name: _name.text.trim(),
+            providerId: _providerId!,
+            apiKey: _apiKey.text.trim(),
+            baseUrl: baseUrl,
+            headers: _headers,
+            quotaSettings: quotaSettings,
+            proxyId: proxyId,
+            enabled: _enabled,
+            credential: credential,
+            verifyBailian: verifyBailian,
+          );
+        }
+      } catch (_) {
+        if (createdProxyId != null) {
+          try {
+            await widget.client.deleteEgressProxy(createdProxyId);
+          } catch (_) {
+            // 清理失败不覆盖账号保存的原始错误。
+          }
+        }
+        rethrow;
+      }
+      if (oldProxyId.isNotEmpty && oldProxyId != proxyId) {
+        try {
+          await widget.client.deleteEgressProxy(oldProxyId);
+        } on InUseException {
+          // 拷贝创建等场景仍有人引用旧代理，保留它是正常结果。
+        } catch (_) {
+          // 账号已经保存成功，旧记录清理失败不能把这次保存改报为失败。
+        }
       }
       if (!mounted) return;
+      _proxyId = proxyId;
+      _loadedProxy = savedProxy;
+      _proxyTouched = false;
+      _clearProxyPassword = false;
+      _suppressDirty = true;
+      _proxyPassword.clear();
+      _suppressDirty = false;
       _dirty = false;
       if (close) {
         widget.onDone(true);
@@ -1563,82 +1742,166 @@ class _AccountFormState extends State<AccountForm> {
 
   Widget _egressSection() {
     final t = context.tokens;
-    ProxyProfile? selected;
-    for (final profile in _egressProxies) {
-      if (profile.id == _proxyId) {
-        selected = profile;
-        break;
-      }
-    }
-    final initial = _editing ?? widget.copyFrom;
-    final known = _proxyId.isEmpty || selected != null;
-    final summary = selected?.summary ??
-        (selected == null && initial?.proxyId == _proxyId
-            ? initial?.egress?.summary ?? ''
-            : '');
-    final status = selected?.status ??
-        (initial?.proxyId == _proxyId ? initial?.egress?.status ?? '' : '');
-    final unavailable = !known || status == 'test_failed';
+    final scheme = _proxyScheme;
+    final hasStoredPassword = _loadedProxy?.hasPassword ?? false;
     return CollapsibleSection(
       icon: Icons.alt_route_outlined,
       title: '出口代理',
-      subtitle: _proxyId.isEmpty ? '直连' : summary,
+      subtitle: _proxySummary,
       initiallyExpanded: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '仅影响此账号访问上游；代理在“网络 / 出口代理”中维护',
+            '仅影响此账号访问上游；留空选择直连，代理失效时不会自动直连',
             style: TextStyle(fontSize: 12, color: t.dim),
           ),
           const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('account-proxy-import'),
+              onPressed: _egressLoading ? null : _importProxy,
+              icon: const Icon(Icons.cloud_download_outlined, size: 17),
+              label: const Text('从 ModelSurge Proxy 导入'),
+            ),
+          ),
+          const SizedBox(height: 16),
           if (_egressError != null) ...[
-            ErrorPanel(error: _egressError!, onRetry: _loadEgressProxies),
+            ErrorPanel(error: _egressError!, onRetry: _loadEgressProxy),
             const SizedBox(height: 12),
           ],
-          StyledDropdownFormField(
-            key: const ValueKey('account-egress-proxy'),
-            value: _proxyId,
-            enabled: !_egressLoading,
-            decoration: const InputDecoration(border: OutlineInputBorder()),
-            options: [
-              '',
-              for (final profile in _egressProxies) profile.id,
-              if (!known) _proxyId,
-            ],
-            labelOf: (id) {
-              if (id.isEmpty) return '直连';
-              for (final profile in _egressProxies) {
-                if (profile.id == id) {
-                  return '${profile.name}（${profile.scheme.toUpperCase()}）';
-                }
-              }
-              return '代理不存在（$id）';
-            },
-            onChanged: (value) => setState(() {
-              _proxyId = value ?? '';
-              _markDirty();
-            }),
+          LabeledField(
+            label: '协议',
+            child: StyledDropdownFormField(
+              key: const ValueKey('account-proxy-scheme'),
+              value: scheme,
+              enabled: !_egressLoading,
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+              options: const ['', 'http', 'socks5'],
+              labelOf: (value) => switch (value) {
+                '' => '不使用代理（直连）',
+                'http' => 'HTTP',
+                _ => 'SOCKS5',
+              },
+              onChanged: (value) => setState(() {
+                _proxyScheme = value ?? '';
+                _proxyTouched = true;
+                _egressError = null;
+                _markDirty();
+              }),
+            ),
           ),
           if (_egressLoading) ...[
             const SizedBox(height: 8),
             const LinearProgressIndicator(minHeight: 2),
           ],
-          if (_proxyId.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              !known
-                  ? '代理不存在，请重新选择；保存前不会自动改为直连'
-                  : '固定代理 · $summary',
-              style: TextStyle(
-                fontSize: 12,
-                color: unavailable ? t.danger : t.dim,
+          if (scheme?.isNotEmpty == true) ...[
+            if (_proxyShared) ...[
+              const SizedBox(height: 12),
+              Text(
+                '此代理由多个账号共享；修改后保存会为本账号创建独立副本',
+                style: TextStyle(fontSize: 12, color: t.dim),
+              ),
+            ],
+            const SizedBox(height: 20),
+            LabeledField(
+              label: '代理地址',
+              hint: '只填写 host:port，协议头由上方选择固定',
+              child: TextFormField(
+                key: const ValueKey('account-proxy-address'),
+                controller: _proxyAddress,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  prefixText: '$scheme://',
+                  hintText: 'host.docker.internal:17890',
+                ),
+                validator: _validateProxyAddress,
+                onChanged: (_) => setState(() => _proxyTouched = true),
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              '当前配置失效时将报错，不会自动直连',
-              style: TextStyle(fontSize: 12, color: t.faint),
+            const SizedBox(height: 20),
+            FormRow2(
+              LabeledField(
+                label: '用户名（可选）',
+                child: TextFormField(
+                  key: const ValueKey('account-proxy-username'),
+                  controller: _proxyUsername,
+                  decoration: const InputDecoration(border: OutlineInputBorder()),
+                  onChanged: (_) => setState(() => _proxyTouched = true),
+                  validator: (value) =>
+                      (value?.trim().isEmpty ?? true) &&
+                          (_proxyPassword.text.isNotEmpty ||
+                              (_isEdit && hasStoredPassword && !_clearProxyPassword))
+                      ? '密码须配合用户名使用'
+                      : null,
+                ),
+              ),
+              LabeledField(
+                label: '密码（可选）',
+                hint: hasStoredPassword &&
+                        (widget.copyFrom != null || (_proxyShared && _proxyTouched))
+                    ? '原密码不可复制，保存时需重填'
+                    : _isEdit && hasStoredPassword
+                    ? '留空保留原密码'
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextFormField(
+                      key: const ValueKey('account-proxy-password'),
+                      controller: _proxyPassword,
+                      enabled: !_clearProxyPassword,
+                      obscureText: !_showProxyPassword,
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        hintText: _clearProxyPassword
+                            ? '保存后清除密码'
+                            : _isEdit && hasStoredPassword
+                            ? '************'
+                            : null,
+                        suffixIcon: IconButton(
+                          key: const ValueKey('account-proxy-password-eye'),
+                          tooltip: _showProxyPassword ? '隐藏' : '显示',
+                          onPressed: () => setState(
+                            () => _showProxyPassword = !_showProxyPassword,
+                          ),
+                          icon: Icon(
+                            _showProxyPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                        ),
+                      ),
+                      onChanged: (_) => setState(() => _proxyTouched = true),
+                      validator: (value) =>
+                          hasStoredPassword &&
+                              (widget.copyFrom != null ||
+                                  (_proxyShared && _proxyTouched)) &&
+                              !_clearProxyPassword &&
+                              (value?.isEmpty ?? true)
+                          ? '创建独立代理副本时需重新填写密码'
+                          : null,
+                    ),
+                    if (_isEdit && hasStoredPassword)
+                      TextButton(
+                        key: const ValueKey('account-proxy-clear-password'),
+                        onPressed: () => setState(() {
+                          _clearProxyPassword = !_clearProxyPassword;
+                          if (_clearProxyPassword) {
+                            _suppressDirty = true;
+                            _proxyPassword.clear();
+                            _suppressDirty = false;
+                          }
+                          _proxyTouched = true;
+                          _markDirty();
+                        }),
+                        child: Text(_clearProxyPassword ? '撤销清除密码' : '清除密码'),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ],
         ],

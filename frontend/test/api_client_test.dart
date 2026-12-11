@@ -143,7 +143,8 @@ void main() {
     });
     expect(result.single.id, 'remote-1');
     expect(result.single.endpoint.httpUrl, contains('18080'));
-    final selection = result.single.selection('socks5h')!;
+    final selection = result.single.selection('socks5')!;
+    expect(selection.scheme, 'socks5');
     expect(selection.host, 'proxy.example');
     expect(selection.port, 11080);
     expect(selection.username, 'alice');
