@@ -1722,6 +1722,12 @@ class _AccountFormState extends State<AccountForm> {
     final t = context.tokens;
     final scheme = _proxyScheme;
     final hasStoredPassword = _loadedProxy?.hasPassword ?? false;
+    final addressBorder = OutlineInputBorder(
+      borderRadius: const BorderRadius.horizontal(
+        right: Radius.circular(AppConst.radiusCtrl),
+      ),
+      borderSide: BorderSide(color: t.border),
+    );
     return CollapsibleSection(
       icon: Icons.alt_route_outlined,
       title: '出口代理',
@@ -1781,38 +1787,57 @@ class _AccountFormState extends State<AccountForm> {
                 children: [
                   Material(
                     key: const ValueKey('account-proxy-prefix'),
-                    elevation: 3,
-                    shadowColor: t.primary.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(AppConst.radiusCtrl),
-                    color: t.primarySoft,
+                    elevation: 1,
+                    shadowColor: Colors.black12,
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(AppConst.radiusCtrl),
+                    ),
+                    color: t.bg,
                     child: Container(
-                      height: 48,
+                      height: 50,
                       padding: const EdgeInsets.symmetric(horizontal: 13),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        border: Border.all(
-                          color: t.primary.withValues(alpha: 0.18),
+                        border: Border(
+                          left: BorderSide(color: t.border),
+                          top: BorderSide(color: t.border),
+                          bottom: BorderSide(color: t.border),
                         ),
-                        borderRadius: BorderRadius.circular(AppConst.radiusCtrl),
+                        borderRadius: const BorderRadius.horizontal(
+                          left: Radius.circular(AppConst.radiusCtrl),
+                        ),
                       ),
                       child: Text(
                         '$scheme://',
                         style: TextStyle(
-                          color: t.primaryInk,
+                          color: t.dim,
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
                   Expanded(
                     child: TextFormField(
                       key: const ValueKey('account-proxy-address'),
                       controller: _proxyAddress,
                       autovalidateMode: AutovalidateMode.onUserInteraction,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        border: addressBorder,
+                        enabledBorder: addressBorder,
+                        focusedBorder: addressBorder.copyWith(
+                          borderSide: BorderSide(color: t.primary, width: 1.5),
+                        ),
+                        errorBorder: addressBorder.copyWith(
+                          borderSide: BorderSide(color: t.danger),
+                        ),
+                        focusedErrorBorder: addressBorder.copyWith(
+                          borderSide: BorderSide(color: t.danger, width: 1.5),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 13,
+                        ),
                         hintText: 'host.docker.internal:17890',
                       ),
                       validator: _validateProxyAddress,

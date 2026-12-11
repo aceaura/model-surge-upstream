@@ -1756,6 +1756,15 @@ void main() {
             .elevation,
         greaterThan(0),
       );
+      final prefixRect = tester.getRect(
+        find.byKey(const ValueKey('account-proxy-prefix')),
+      );
+      final addressRect = tester.getRect(
+        find.byKey(const ValueKey('account-proxy-address')),
+      );
+      expect(prefixRect.right, addressRect.left);
+      expect(prefixRect.top, addressRect.top);
+      expect(prefixRect.height, addressRect.height);
       expect(decoration.hintText, isNot(contains('secret')));
     });
   }
