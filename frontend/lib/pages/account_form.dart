@@ -1776,17 +1776,50 @@ class _AccountFormState extends State<AccountForm> {
             LabeledField(
               label: '代理地址',
               hint: '只填写 host:port，协议头由上方选择固定',
-              child: TextFormField(
-                key: const ValueKey('account-proxy-address'),
-                controller: _proxyAddress,
-                autovalidateMode: AutovalidateMode.onUserInteraction,
-                decoration: InputDecoration(
-                  border: const OutlineInputBorder(),
-                  prefixText: '$scheme://',
-                  hintText: 'host.docker.internal:17890',
-                ),
-                validator: _validateProxyAddress,
-                onChanged: (_) => setState(() => _proxyTouched = true),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Material(
+                    key: const ValueKey('account-proxy-prefix'),
+                    elevation: 3,
+                    shadowColor: t.primary.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(AppConst.radiusCtrl),
+                    color: t.primarySoft,
+                    child: Container(
+                      height: 48,
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: t.primary.withValues(alpha: 0.18),
+                        ),
+                        borderRadius: BorderRadius.circular(AppConst.radiusCtrl),
+                      ),
+                      child: Text(
+                        '$scheme://',
+                        style: TextStyle(
+                          color: t.primaryInk,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      key: const ValueKey('account-proxy-address'),
+                      controller: _proxyAddress,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        hintText: 'host.docker.internal:17890',
+                      ),
+                      validator: _validateProxyAddress,
+                      onChanged: (_) => setState(() => _proxyTouched = true),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 20),

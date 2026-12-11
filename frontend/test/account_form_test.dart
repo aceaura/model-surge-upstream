@@ -1740,7 +1740,22 @@ void main() {
       expect(fieldText(tester, 'account-proxy-username'), 'alice');
       expect(fieldText(tester, 'account-proxy-password'), '');
       final decoration = proxyDecoration(tester);
-      expect(decoration.prefixText, 'http://');
+      expect(decoration.prefixText, isNull);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('account-proxy-prefix')),
+          matching: find.text('http://'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Material>(
+              find.byKey(const ValueKey('account-proxy-prefix')),
+            )
+            .elevation,
+        greaterThan(0),
+      );
       expect(decoration.hintText, isNot(contains('secret')));
     });
   }
@@ -1769,17 +1784,22 @@ void main() {
     await pumpForm(tester);
     await selectProxyScheme(tester, 'HTTP');
     await enterProxyAddress(tester, 'proxy.example:17890');
+    expect(proxyDecoration(tester).prefixText, isNull);
     expect(
-      proxyDecoration(tester)
-          .prefixText,
-      'http://',
+      find.descendant(
+        of: find.byKey(const ValueKey('account-proxy-prefix')),
+        matching: find.text('http://'),
+      ),
+      findsOneWidget,
     );
     await selectProxyScheme(tester, 'SOCKS5');
     expect(fieldText(tester, 'account-proxy-address'), 'proxy.example:17890');
     expect(
-      proxyDecoration(tester)
-          .prefixText,
-      'socks5://',
+      find.descendant(
+        of: find.byKey(const ValueKey('account-proxy-prefix')),
+        matching: find.text('socks5://'),
+      ),
+      findsOneWidget,
     );
     await enterProxyAddress(tester, 'http://proxy.example:17890');
     expect(find.text('协议头已固定，请勿重复输入 scheme://'), findsOneWidget);
