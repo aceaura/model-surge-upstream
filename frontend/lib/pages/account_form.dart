@@ -1787,14 +1787,14 @@ class _AccountFormState extends State<AccountForm> {
                 children: [
                   Material(
                     key: const ValueKey('account-proxy-prefix'),
-                    elevation: 1,
-                    shadowColor: Colors.black12,
+                    elevation: 0,
+                    shadowColor: Colors.transparent,
                     borderRadius: const BorderRadius.horizontal(
                       left: Radius.circular(AppConst.radiusCtrl),
                     ),
                     color: t.bg,
                     child: Container(
-                      height: 50,
+                      height: 42,
                       padding: const EdgeInsets.symmetric(horizontal: 13),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(

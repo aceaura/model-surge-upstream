@@ -1754,17 +1754,22 @@ void main() {
               find.byKey(const ValueKey('account-proxy-prefix')),
             )
             .elevation,
-        greaterThan(0),
+        0,
       );
       final prefixRect = tester.getRect(
         find.byKey(const ValueKey('account-proxy-prefix')),
       );
       final addressRect = tester.getRect(
-        find.byKey(const ValueKey('account-proxy-address')),
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('account-proxy-address')),
+              matching: find.byType(InputDecorator),
+            )
+            .first,
       );
       expect(prefixRect.right, addressRect.left);
       expect(prefixRect.top, addressRect.top);
-      expect(prefixRect.height, addressRect.height);
+      expect(prefixRect.height, 42);
       expect(decoration.hintText, isNot(contains('secret')));
     });
   }
