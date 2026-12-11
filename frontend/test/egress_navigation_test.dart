@@ -83,6 +83,6 @@ void main() {
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('代理服务'), findsOneWidget);
+    expect(find.text('服务'), findsOneWidget);
   });
 }

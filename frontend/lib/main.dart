@@ -228,7 +228,7 @@ class _AdminShellState extends State<AdminShell> {
           active: _page == 'logs',
         ),
       ),
-      // 代理服务与连接设置合并为一个「设置」入口,页内再分页签。
+      // 服务与连接设置合并为一个「设置」入口,页内再分页签。
       _NavItem(
         'settings',
         Icons.settings_outlined,

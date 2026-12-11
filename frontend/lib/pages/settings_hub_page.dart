@@ -8,7 +8,7 @@ import 'autostart_section.dart';
 import 'proxy_page.dart';
 import 'settings_page.dart';
 
-/// 设置枢纽页:代理服务与连接两个分栏以 CC Switch 式可折叠卡片呈现,
+/// 设置枢纽页:服务与连接两个分栏以 CC Switch 式可折叠卡片呈现,
 /// 侧栏只保留一个「设置」入口。点击分栏行展开内容,内容常驻树中,
 /// 折叠不丢已填状态。
 class SettingsHubPage extends StatelessWidget {
@@ -37,7 +37,7 @@ class SettingsHubPage extends StatelessWidget {
               children: [
                 CollapsibleSection(
                   icon: Icons.lan_outlined,
-                  title: '代理服务',
+                  title: '服务',
                   subtitle: '独立端口与密钥,把命名模型按三协议原生形态转发',
                   child: ProxyPage(client: client),
                 ),
