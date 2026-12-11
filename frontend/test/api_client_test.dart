@@ -116,41 +116,6 @@ void main() {
     },
   );
 
-  test('proxy import sends credentials and parses revealed endpoints', () async {
-    Uri? uri;
-    String? body;
-    final client = clientReturning(200, jsonEncode({
-      'egresses': [{
-        'id': 'remote-1',
-        'name': '东京节点',
-        'endpoint': {
-          'http_url': 'http://alice:secret@proxy.example:18080',
-          'socks5_url': 'socks5h://alice:secret@proxy.example:11080',
-        },
-      }],
-    }), inspect: (r) {
-      uri = r.url;
-      body = r.body;
-    });
-    final result = await client.importEgressProxies(
-      address: 'http://127.0.0.1:8190',
-      key: 'proxy-admin',
-    );
-    expect(uri!.path, '/admin/egress/proxy-import');
-    expect(jsonDecode(body!), {
-      'address': 'http://127.0.0.1:8190',
-      'key': 'proxy-admin',
-    });
-    expect(result.single.id, 'remote-1');
-    expect(result.single.endpoint.httpUrl, contains('18080'));
-    final selection = result.single.selection('socks5')!;
-    expect(selection.scheme, 'socks5');
-    expect(selection.host, 'proxy.example');
-    expect(selection.port, 11080);
-    expect(selection.username, 'alice');
-    expect(selection.password, 'secret');
-  });
-
   test('unauthorized maps to UnauthorizedException', () async {
     final client = clientReturning(401, '{"error":{"code":"unauthorized"}}');
     expect(client.listAccounts(), throwsA(isA<UnauthorizedException>()));

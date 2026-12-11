@@ -27,7 +27,6 @@ func TestEgressAdminRequiresAuthentication(t *testing.T) {
 		{http.MethodDelete, "/admin/egress/proxies/px-one", ""},
 		{http.MethodPost, "/admin/egress/proxies/px-one/test", ""},
 		{http.MethodPost, "/admin/egress/proxy-test", `{}`},
-		{http.MethodPost, "/admin/egress/proxy-import", `{}`},
 	}
 	for _, test := range tests {
 		rec := doEgressRequest(server, test.method, test.path, "", test.body)

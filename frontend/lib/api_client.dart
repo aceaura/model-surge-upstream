@@ -495,27 +495,6 @@ class ApiClient {
     );
   }
 
-  Future<List<ImportedProxyEgress>> importEgressProxies({
-    required String address,
-    required String key,
-  }) async {
-    final body = await _send(
-      'POST',
-      '/admin/egress/proxy-import',
-      body: {'address': address, 'key': key},
-      timeout: const Duration(seconds: 30),
-    );
-    final endpoints = body['endpoints'] as Map<String, dynamic>? ?? const {};
-    return (body['egresses'] as List<dynamic>? ?? const [])
-        .map(
-          (e) => ImportedProxyEgress.fromJson(
-            e as Map<String, dynamic>,
-            endpoints,
-          ),
-        )
-        .toList(growable: false);
-  }
-
   Future<ProxySettings> getProxySettings() async {
     final body = await _send('GET', '/admin/proxy-settings');
     return ProxySettings.fromJson(body['settings'] as Map<String, dynamic>);

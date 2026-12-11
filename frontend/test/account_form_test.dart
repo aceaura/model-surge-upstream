@@ -1940,65 +1940,6 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('Proxy import fills account inline fields with socks5', (
-    tester,
-  ) async {
-    final client = ApiClient(
-      baseUrl: 'http://127.0.0.1:8080',
-      adminKey: 'adm',
-      httpClient: MockClient((request) async {
-        return http.Response(
-          jsonEncode({
-            'egresses': [
-              {
-                'id': 'remote-1',
-                'name': '东京 · node-a',
-                'endpoint': {
-                  'http_url': 'http://alice:secret@proxy.example:18080',
-                  'socks5_url': 'socks5h://alice:secret@proxy.example:11080',
-                },
-              },
-            ],
-          }),
-          200,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
-      }),
-    );
-    await pumpForm(tester, client: client);
-    await tester.ensureVisible(find.byKey(const ValueKey('account-proxy-import')));
-    await tester.tap(find.byKey(const ValueKey('account-proxy-import')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('egress-import-address')),
-      'http://127.0.0.1:8190',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('egress-import-key')),
-      'proxy-admin',
-    );
-    await tester.tap(find.byKey(const ValueKey('egress-import-load')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('egress-import-scheme')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('SOCKS5').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('egress-import-confirm')));
-    await tester.pumpAndSettle();
-
-    expect(fieldText(tester, 'account-proxy-address'), 'proxy.example:11080');
-    expect(fieldText(tester, 'account-proxy-username'), 'alice');
-    expect(fieldText(tester, 'account-proxy-password'), 'secret');
-    expect(
-      proxyDecoration(tester)
-          .prefixText,
-      'socks5://',
-    );
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
-    await tester.pumpAndSettle();
-    expect(find.text('有未保存的修改'), findsOneWidget);
-  });
-
   testWidgets('basic info section defaults expanded with config subtitle', (
     tester,
   ) async {

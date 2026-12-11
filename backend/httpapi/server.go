@@ -184,7 +184,7 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("GET /admin/usage/models", h.usageModels)
 	admin.HandleFunc("GET /admin/usage/accounts", h.usageAccounts)
 	admin.HandleFunc("GET /admin/usage/logs", h.usageLogs)
-	// 固定出口与 ModelSurge Proxy 导入均由管理密钥保护；常规视图不含密码。
+	// 固定出口由管理密钥保护；常规视图不含密码。
 	admin.HandleFunc("GET /admin/egress/proxies", h.listEgressProfiles)
 	admin.HandleFunc("POST /admin/egress/proxies", h.createEgressProfile)
 	admin.HandleFunc("GET /admin/egress/proxies/{id}", h.getEgressProfile)
@@ -192,7 +192,6 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("DELETE /admin/egress/proxies/{id}", h.deleteEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxies/{id}/test", h.testEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxy-test", h.testEgressDraft)
-	admin.HandleFunc("POST /admin/egress/proxy-import", h.importEgressProxy)
 	mux.Handle("/admin/", requireKey(d.AdminKey, admin))
 
 	return mux

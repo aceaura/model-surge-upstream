@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:msu_admin/api_client.dart';
-import 'package:msu_admin/models.dart';
 import 'package:msu_admin/theme.dart';
 
 ApiClient egressClient(Future<http.Response> Function(http.Request request) handler) {
@@ -57,12 +56,3 @@ Future<void> pumpEgress(WidgetTester tester, Widget child) async {
   await tester.pumpWidget(MaterialApp(theme: buildAppTheme(), home: child));
   await tester.pumpAndSettle();
 }
-
-final importedEgress = ImportedProxyEgress(
-  id: 'remote-1',
-  name: '东京 · node-a',
-  endpoint: const ProxyImportEndpoint(
-    httpUrl: 'http://alice:secret@proxy.example:18080',
-    socks5Url: 'socks5h://alice:secret@proxy.example:11080',
-  ),
-);

@@ -14,7 +14,6 @@ import '../ui/provider_avatar.dart';
 import '../ui/styled_dropdown.dart';
 import '../ui/unsaved_changes.dart';
 import '../ui/top_toast.dart';
-import 'egress_proxy_import_dialog.dart';
 
 /// 本机用户目录(Windows 取 USERPROFILE,其余取 HOME)。
 String userHomeDir() =>
@@ -568,27 +567,6 @@ class _AccountFormState extends State<AccountForm> {
     if (scheme.isEmpty) return '直连';
     final address = _proxyAddress.text.trim();
     return address.isEmpty ? '${scheme.toUpperCase()} · 待填写' : '$scheme://$address';
-  }
-
-  Future<void> _importProxy() async {
-    if (_busy || _egressLoading) return;
-    final selection = await showDialog<ProxyImportSelection>(
-      context: context,
-      builder: (_) => EgressProxyImportDialog(client: widget.client),
-    );
-    if (selection == null || !mounted) return;
-    setState(() {
-      _suppressDirty = true;
-      _proxyAddress.text = '${selection.host.contains(':') ? '[${selection.host}]' : selection.host}:${selection.port}';
-      _proxyUsername.text = selection.username;
-      _proxyPassword.text = selection.password;
-      _suppressDirty = false;
-      _proxyScheme = selection.scheme;
-      _proxyTouched = true;
-      _clearProxyPassword = false;
-      _egressError = null;
-      _dirty = true;
-    });
   }
 
   void _resolveProvider() {
@@ -1757,16 +1735,6 @@ class _AccountFormState extends State<AccountForm> {
             style: TextStyle(fontSize: 12, color: t.dim),
           ),
           const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              key: const ValueKey('account-proxy-import'),
-              onPressed: _egressLoading ? null : _importProxy,
-              icon: const Icon(Icons.cloud_download_outlined, size: 17),
-              label: const Text('从 ModelSurge Proxy 导入'),
-            ),
-          ),
-          const SizedBox(height: 16),
           if (_egressError != null) ...[
             ErrorPanel(error: _egressError!, onRetry: _loadEgressProxy),
             const SizedBox(height: 12),
