@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
+import '../runtime_config.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../ui/feedback.dart';
@@ -14,16 +15,18 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.initial,
     required this.onSaved,
-    this.dismissible = true,
     this.embedded = false,
     this.connectionClientFactory,
+    this.runtimeConfig,
   });
 
   final Settings initial;
   final Future<void> Function(Settings) onSaved;
-  final bool dismissible;
   final bool embedded;
   final ApiClient Function(Settings settings)? connectionClientFactory;
+
+  /// 启动 env 写死的连接配置:对应字段在表单中隐藏免填。
+  final MspRuntimeConfig? runtimeConfig;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -125,17 +128,12 @@ class _SettingsPageState extends State<SettingsPage> {
     final onboarding = !widget.initial.complete;
     final body = _body(context, onboarding);
     if (widget.embedded) return body;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('连接设置'),
-        automaticallyImplyLeading: widget.dismissible,
-      ),
-      body: body,
-    );
+    return Scaffold(body: body);
   }
 
   Widget _body(BuildContext context, bool onboarding) {
     final t = context.tokens;
+    final rc = widget.runtimeConfig ?? MspRuntimeConfig.empty;
     final messages = <Widget>[
       if (_probeResult != null)
         Padding(
@@ -154,32 +152,42 @@ class _SettingsPageState extends State<SettingsPage> {
     final fields = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          key: const ValueKey('settings-base-url'),
-          controller: _baseUrl,
-          decoration: InputDecoration(
-            labelText: '服务地址',
-            hintText: kIsWeb
-                ? '同源部署留空；独立静态站填 http(s) 地址'
-                : 'http://127.0.0.1:12344',
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          key: const ValueKey('settings-admin-key'),
-          controller: _adminKey,
-          obscureText: !_revealKey,
-          decoration: InputDecoration(
-            labelText: '管理密钥',
-            border: const OutlineInputBorder(),
-            suffixIcon: IconButton(
-              tooltip: _revealKey ? '隐藏' : '显示',
-              icon: Icon(_revealKey ? Icons.visibility_off : Icons.visibility),
-              onPressed: () => setState(() => _revealKey = !_revealKey),
+        if (!rc.lockedUrl) ...[
+          TextField(
+            key: const ValueKey('settings-base-url'),
+            controller: _baseUrl,
+            decoration: InputDecoration(
+              labelText: '服务地址',
+              // Web 固定浮动标签:点击记住我等控件失焦时不再回落,避免输入框跳动。
+              floatingLabelBehavior: kIsWeb
+                  ? FloatingLabelBehavior.always
+                  : FloatingLabelBehavior.auto,
+              hintText: kIsWeb
+                  ? '同源部署留空；独立静态站填 http(s) 地址'
+                  : 'http://127.0.0.1:12344',
+              border: const OutlineInputBorder(),
             ),
           ),
-        ),
+          const SizedBox(height: 16),
+        ],
+        if (!rc.lockedKey)
+          TextField(
+            key: const ValueKey('settings-admin-key'),
+            controller: _adminKey,
+            obscureText: !_revealKey,
+            decoration: InputDecoration(
+              labelText: '管理密钥',
+              floatingLabelBehavior: kIsWeb
+                  ? FloatingLabelBehavior.always
+                  : FloatingLabelBehavior.auto,
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: _revealKey ? '隐藏' : '显示',
+                icon: Icon(_revealKey ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _revealKey = !_revealKey),
+              ),
+            ),
+          ),
         if (kIsWeb && !widget.embedded)
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 18),

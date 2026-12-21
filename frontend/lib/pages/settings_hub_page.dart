@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
+import '../runtime_config.dart';
 import '../settings_store.dart';
 import '../ui/collapsible_section.dart';
 import '../ui/page_header.dart';
@@ -18,11 +19,13 @@ class SettingsHubPage extends StatelessWidget {
     required this.client,
     required this.initial,
     required this.onSaved,
+    this.runtimeConfig,
   });
 
   final ApiClient client;
   final Settings initial;
   final Future<void> Function(Settings) onSaved;
+  final MspRuntimeConfig? runtimeConfig;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +58,7 @@ class SettingsHubPage extends StatelessWidget {
                     initial: initial,
                     onSaved: onSaved,
                     embedded: true,
+                    runtimeConfig: runtimeConfig,
                   ),
                 ),
                 if (!kIsWeb) ...[

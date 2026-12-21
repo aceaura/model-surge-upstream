@@ -3,7 +3,7 @@ WORKDIR /app
 COPY frontend/pubspec.yaml frontend/pubspec.lock ./
 RUN flutter pub get
 COPY frontend/ ./
-RUN flutter build web --release
+RUN flutter build web --release --pwa-strategy=none
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src/backend

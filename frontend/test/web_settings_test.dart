@@ -5,6 +5,7 @@ import 'package:msu_admin/api_client.dart';
 import 'package:msu_admin/main.dart';
 import 'package:msu_admin/pages/autostart_section.dart';
 import 'package:msu_admin/pages/settings_hub_page.dart';
+import 'package:msu_admin/runtime_config.dart';
 import 'package:msu_admin/settings_store.dart';
 import 'package:msu_admin/theme.dart';
 
@@ -67,7 +68,12 @@ ApiClient get _shellClient => egressClient((request) async {
   return egressJson(const {});
 });
 
-Future<void> _pumpShell(WidgetTester tester, MemorySettingsStore store) async {
+Future<void> _pumpShell(
+  WidgetTester tester,
+  MemorySettingsStore store, {
+  MspRuntimeConfig? runtimeConfig,
+  bool settle = true,
+}) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -78,10 +84,22 @@ Future<void> _pumpShell(WidgetTester tester, MemorySettingsStore store) async {
         store: store,
         client: _shellClient,
         connectionClientFactory: (_) => _shellClient,
+        runtimeConfig: runtimeConfig,
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    // 主界面常驻轮询 Timer 使 pumpAndSettle 永不返回,改用固定帧推进。
+    await _fixedPump(tester);
+  }
+}
+
+Future<void> _fixedPump(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pump(const Duration(seconds: 1));
 }
 
 Future<void> _pumpSettingsHub(WidgetTester tester) async {
@@ -96,7 +114,82 @@ Future<void> _pumpSettingsHub(WidgetTester tester) async {
 }
 
 void main() {
+  group('startup-pinned config', () {
+    testWidgets('url and key both pinned skip the sign-in form', (tester) async {
+      final store = MemorySettingsStore(Settings.empty);
+      await _pumpShell(
+        tester,
+        store,
+        runtimeConfig: const MspRuntimeConfig(
+          serverUrl: 'http://proxy.test:12344',
+          adminKey: 'secret',
+        ),
+        settle: false,
+      );
+
+      expect(find.byKey(const ValueKey('nav-accounts')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-admin-key')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-connect')), findsNothing);
+    });
+
+    testWidgets('pinned url hides the address field and requires the key', (
+      tester,
+    ) async {
+      final store = MemorySettingsStore(Settings.empty);
+      await _pumpShell(
+        tester,
+        store,
+        runtimeConfig: const MspRuntimeConfig(
+          serverUrl: 'http://proxy.test:12344',
+        ),
+        settle: false,
+      );
+
+      expect(find.byKey(const ValueKey('settings-base-url')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-admin-key')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('settings-admin-key')),
+        'secret',
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-connect')));
+      await _fixedPump(tester);
+
+      expect(find.byKey(const ValueKey('nav-accounts')), findsOneWidget);
+    });
+
+    testWidgets('pinned key hides the key field and keeps the address field', (
+      tester,
+    ) async {
+      final store = MemorySettingsStore(Settings.empty);
+      await _pumpShell(
+        tester,
+        store,
+        runtimeConfig: const MspRuntimeConfig(adminKey: 'secret'),
+        settle: false,
+      );
+
+      expect(find.byKey(const ValueKey('settings-admin-key')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-base-url')), findsOneWidget);
+    }, skip: kIsWeb);
+  });
+
   group('web sign-in', () {
+    testWidgets('pinned key with same-origin skips the sign-in form', (
+      tester,
+    ) async {
+      final store = MemorySettingsStore(Settings.empty);
+      await _pumpShell(
+        tester,
+        store,
+        runtimeConfig: const MspRuntimeConfig(adminKey: 'secret'),
+        settle: false,
+      );
+
+      expect(find.byKey(const ValueKey('nav-accounts')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-connect')), findsNothing);
+    });
+
     testWidgets('empty base URL signs in same-origin without persisting', (
       tester,
     ) async {

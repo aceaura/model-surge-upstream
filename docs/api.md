@@ -40,6 +40,8 @@ http://<host>:<port>
 
 默认监听 `:12344`（环境变量 `MSU_LISTEN`，见附录 A）。后端在同地址托管 Flutter Web 管理端，浏览器打开 `http://<host>:<port>/` 即可登录；静态资源仅接受 GET/HEAD，未知路径回退 `index.html`，`/admin/*` 的鉴权与 JSON 错误响应不受回退影响。
 
+启动预置与免登录：`GET /env.js` 返回 `window.MSP_CONFIG` 连接配置。同域部署注入真实 `MSU_ADMIN_KEY`（地址留空表示同源），浏览器打开页面即跳过登录直接进入主界面——任何能访问该路径的人都能读到管理密钥，仅限受信网络。独立静态站可由启动环境变量自行生成 `env.js`（`{ serverUrl, adminKey }`，需配 `Cache-Control: no-store`）：地址或密钥未写死时登录页要求手填对应字段，两者都写死则跳过登录。Windows 桌面端通过进程环境变量 `MSU_SERVER_URL` / `MSU_ADMIN_KEY` 预置，遵循同一矩阵；未设置时行为不变。
+
 Web 管理端也可把 `frontend/build/web/` 发布为独立静态站，在登录页填写本服务地址。跨域来源必须通过 `MSU_CORS_ORIGINS` 显式加入白名单；默认不开放 CORS。
 
 ### 2.2 认证

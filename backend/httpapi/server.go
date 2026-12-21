@@ -204,7 +204,7 @@ func NewServer(d Deps) http.Handler {
 	// 旧数据面路由已移除，不能让 SPA 回退把它们重新变成成功响应。
 	mux.Handle("/v1", http.NotFoundHandler())
 	mux.Handle("/v1/", http.NotFoundHandler())
-	mux.Handle("/", adminweb.Handler())
+	mux.Handle("/", adminweb.Handler(d.AdminKey))
 
 	return withCORS(mux, d.CORSOrigins)
 }
