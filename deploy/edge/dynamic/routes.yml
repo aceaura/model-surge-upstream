@@ -1,0 +1,49 @@
+http:
+  routers:
+    proxy:
+      rule: Host(`proxy.modelsurge.com`)
+      entryPoints: [websecure]
+      service: proxy
+      tls:
+        certResolver: stepca
+    upstream:
+      rule: Host(`upstream.modelsurge.com`)
+      entryPoints: [websecure]
+      service: upstream
+      tls:
+        certResolver: stepca
+    relay:
+      rule: Host(`relay.modelsurge.com`)
+      entryPoints: [websecure]
+      service: relay
+      tls:
+        certResolver: stepca
+  services:
+    proxy:
+      loadBalancer:
+        servers:
+          - url: http://model-surge-proxy-backend:12354
+    upstream:
+      loadBalancer:
+        servers:
+          - url: http://model-surge-upstream-backend:12344
+    relay:
+      loadBalancer:
+        servers:
+          - url: http://model-surge-upstream-backend:12345
+
+# step-ca 自身就是 HTTPS 服务：SNI 直通，不在 Traefik 终止 TLS。
+# ACME 目录仍由容器网络内 https://ca.modelsurge.com:9000 直接访问。
+tcp:
+  routers:
+    stepca:
+      entryPoints: [websecure]
+      rule: HostSNI(`ca.modelsurge.com`)
+      service: stepca
+      tls:
+        passthrough: true
+  services:
+    stepca:
+      loadBalancer:
+        servers:
+          - address: step-ca:9000
