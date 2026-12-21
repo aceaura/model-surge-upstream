@@ -1238,8 +1238,10 @@ anthropic 与 openai 客户端都打 `GET /v1/models`，按放钥位置分族：
 ## 7. 快速上手
 
 ```bash
-# 0. 起栈（密钥必须显式传入，无默认值）
-MSU_ADMIN_KEY=admin-key docker compose up -d
+# 0. 起栈（管理密钥与 PostgreSQL DSN 必须显式传入）
+MSU_ADMIN_KEY=admin-key \
+MSU_PG_DSN='postgres://msu:msu@postgres:5432/msu?sslmode=disable' \
+docker compose up -d
 
 # 1. 看有哪些内置 provider
 curl http://localhost:12344/admin/providers \
@@ -1279,5 +1281,7 @@ AI 客户端将 Base URL 指向转发面监听地址、使用 `proxy-key`，即�
 | `MSU_REDIS_ADDR` | 否 | — | Redis 地址；缺省 = 不启用缓存（`/healthz` 的 `cache` 恒 `false`，读写直连 PG） |
 | `MSU_CACHE_TTL` | 否 | `5m` | 账号/模型缓存 TTL |
 | `MSU_QUOTA_TTL` | 否 | `60s` | 额度与上游模型清单缓存 TTL |
+
+Compose 默认连接 `redis:6379`，但不等待 Redis 健康即可启动；在 `.env` 中显式设置 `MSU_REDIS_ADDR=` 可禁用缓存并直读 PG。`MSU_PG_DSN` 在 Compose 中同样必填，可指向外部 PostgreSQL 实例。
 
 > 代理转发面（§6）的配置**不走环境变量**：密钥、端口、监听范围落库并由管理面修改（5.14/5.15），应用后立即生效。

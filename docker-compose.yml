@@ -45,8 +45,8 @@ services:
     # 容器重建指纹漂移,上游视为同号频繁换设备(风控异常特征)。
     hostname: msu-kiro-gateway
     environment:
-      MSU_PG_DSN: postgres://msu:${MSU_PG_PASSWORD:-msu}@postgres:5432/msu?sslmode=disable
-      MSU_REDIS_ADDR: redis:6379
+      MSU_PG_DSN: ${MSU_PG_DSN:?MSU_PG_DSN is required}
+      MSU_REDIS_ADDR: ${MSU_REDIS_ADDR-redis:6379}
       # 密钥必须从环境传入，无默认值：缺失时服务启动即失败。
       MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
       MSU_LISTEN: ":12344"
@@ -60,8 +60,6 @@ services:
       - "12345:12345"
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
 
 volumes:

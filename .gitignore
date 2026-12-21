@@ -1,5 +1,6 @@
 .kiro/
 .qoder/
+.env
 *.exe
 *.db
 *.db-journal
