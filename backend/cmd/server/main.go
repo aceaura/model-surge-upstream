@@ -49,6 +49,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := ringlog.AttachFile(cfg.LogFile); err != nil {
+		return err
+	}
 
 	ctx := context.Background()
 	db, err := store.Open(ctx, cfg.PGDSN)

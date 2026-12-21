@@ -1281,6 +1281,7 @@ AI 客户端将 Base URL 指向转发面监听地址、使用 `proxy-key`，即�
 | `MSU_REDIS_ADDR` | 否 | — | Redis 地址；缺省 = 不启用缓存（`/healthz` 的 `cache` 恒 `false`，读写直连 PG） |
 | `MSU_CACHE_TTL` | 否 | `5m` | 账号/模型缓存 TTL |
 | `MSU_QUOTA_TTL` | 否 | `60s` | 额度与上游模型清单缓存 TTL |
+| `MSU_LOG_FILE` | 否 | 空（仅 stderr/内存环） | 追加写入的日志文件；Compose 默认 `/var/log/msu/backend.log`，显式设空关闭落盘，无轮转 |
 
 Compose 默认连接 `redis:6379`，但不等待 Redis 健康即可启动；在 `.env` 中显式设置 `MSU_REDIS_ADDR=` 可禁用缓存并直读 PG。`MSU_PG_DSN` 在 Compose 中同样必填，可指向外部 PostgreSQL 实例。
 

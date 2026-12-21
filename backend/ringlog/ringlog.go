@@ -10,9 +10,11 @@
 package ringlog
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -40,9 +42,33 @@ type Entry struct {
 
 var (
 	mu      sync.Mutex
-	buf     = make([]Entry, 0, capacity)
+	buf           = make([]Entry, 0, capacity)
 	nextSeq int64 = 1
+	file    *os.File
 )
+
+// AttachFile 让每条日志在入环的同时追加写入 path；空路径关闭落盘。
+// 父目录按需创建，写入失败不影响环形缓冲与 stderr。
+func AttachFile(path string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if file != nil {
+		file.Close()
+		file = nil
+	}
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create log directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("open log file: %w", err)
+	}
+	file = f
+	return nil
+}
 
 // Push 追加一条日志。source 是产生方（如 http / resolve / chat），
 // 空串归一到 server。
@@ -66,6 +92,9 @@ func pushLocked(e Entry) {
 		buf = buf[:len(buf)-1]
 	}
 	buf = append(buf, e)
+	if file != nil {
+		fmt.Fprintf(file, "%s %s %s %s\n", e.At.Format(time.RFC3339), e.Level, e.Source, e.Msg)
+	}
 }
 
 // Since 返回 Seq 大于 since 的条目副本（升序）。since=0 即全量。

@@ -12,6 +12,7 @@ services:
       - ./deploy/postgres-entrypoint.sh:/usr/local/bin/msu-postgres-entrypoint.sh:ro
       - pgsql-config:/etc/postgresql
       - pgsql-data:/var/lib/postgresql/data
+      - pgsql-logs:/var/log/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U msu -d msu"]
       interval: 5s
@@ -29,6 +30,7 @@ services:
       - ./deploy/redis-entrypoint.sh:/usr/local/bin/msu-redis-entrypoint.sh:ro
       - redis-config:/usr/local/etc/redis
       - redis-data:/data
+      - redis-logs:/var/log/redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -50,6 +52,10 @@ services:
       # 密钥必须从环境传入，无默认值：缺失时服务启动即失败。
       MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
       MSU_LISTEN: ":12344"
+      MSU_LOG_FILE: ${MSU_LOG_FILE-/var/log/msu/backend.log}
+    volumes:
+      - upstream-config:/etc/msu
+      - upstream-logs:/var/log/msu
     networks:
       - model-surge
     ports:
@@ -63,6 +69,14 @@ services:
         condition: service_healthy
 
 volumes:
+  upstream-config:
+    name: model-surge-upstream-config
+  upstream-logs:
+    name: model-surge-upstream-logs
+  pgsql-logs:
+    name: model-surge-upstream-pgsql-logs
+  redis-logs:
+    name: model-surge-upstream-redis-logs
   pgsql-config:
     name: model-surge-upstream-pgsql-config
     external: true

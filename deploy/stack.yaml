@@ -1,0 +1,137 @@
+# model-surge 合并 stack：proxy 与 upstream 共用同一 PostgreSQL / Redis。
+# 目录布局：stack 根目录下并列 model-surge-proxy 与 model-surge-upstream 两个源码树。
+#   docker compose -p model-surge -f model-surge-upstream/deploy/stack.yaml up -d --build
+# 只部署进程与启动配置；账号、订阅、节点等业务配置仍在管理面入 PostgreSQL。
+services:
+  postgres:
+    container_name: model-surge-upstream-postgres
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/usr/local/bin/msu-postgres-entrypoint.sh"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: msu
+      POSTGRES_PASSWORD: ${MSU_PG_PASSWORD:?MSU_PG_PASSWORD is required}
+      POSTGRES_DB: msu
+      MSP_PG_PASSWORD: ${MSP_PG_PASSWORD:?MSP_PG_PASSWORD is required}
+    volumes:
+      - ./postgres-entrypoint.sh:/usr/local/bin/msu-postgres-entrypoint.sh:ro
+      # 仅在数据目录首次初始化时执行：建 msp 角色与 msp 库，不动 msu 既有对象。
+      - ../../model-surge-proxy/deploy/postgres-init-msp.sh:/docker-entrypoint-initdb.d/msp.sh:ro
+      - pgsql-config:/etc/postgresql
+      - pgsql-data:/var/lib/postgresql/data
+      - pgsql-logs:/var/log/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U msu -d msu"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - model-surge
+
+  redis:
+    container_name: model-surge-upstream-redis
+    image: redis:7-alpine
+    entrypoint: ["/bin/sh", "/usr/local/bin/msu-redis-entrypoint.sh"]
+    restart: unless-stopped
+    volumes:
+      - ./redis-entrypoint.sh:/usr/local/bin/msu-redis-entrypoint.sh:ro
+      - redis-config:/usr/local/etc/redis
+      - redis-data:/data
+      - redis-logs:/var/log/redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - model-surge
+
+  upstream:
+    container_name: model-surge-upstream-backend
+    build:
+      context: ../backend
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    restart: unless-stopped
+    hostname: msu-kiro-gateway
+    environment:
+      MSU_PG_DSN: ${MSU_PG_DSN:?MSU_PG_DSN is required}
+      MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
+      MSU_REDIS_ADDR: ${MSU_REDIS_ADDR-redis:6379}
+      MSU_CACHE_TTL: ${MSU_CACHE_TTL:-5m}
+      MSU_LISTEN: ":12344"
+      MSU_LOG_FILE: ${MSU_LOG_FILE-/var/log/msu/backend.log}
+    volumes:
+      - upstream-config:/etc/msu
+      - upstream-logs:/var/log/msu
+    ports:
+      - "${MSU_ADMIN_PORT:-12344}:12344"
+      # 代理转发面；运行期在管理面改端口时须同步此映射。
+      - "${MSU_PROXY_PORT:-12345}:12345"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - model-surge
+
+  proxy:
+    container_name: model-surge-proxy-backend
+    build:
+      context: ../../model-surge-proxy
+      dockerfile: backend/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    restart: unless-stopped
+    environment:
+      MSP_PG_DSN: ${MSP_PG_DSN:?MSP_PG_DSN is required}
+      MSP_ADMIN_KEY: ${MSP_ADMIN_KEY:?MSP_ADMIN_KEY is required}
+      MSP_REDIS_ADDR: ${MSP_REDIS_ADDR-redis:6379}
+      MSP_CACHE_TTL: ${MSP_CACHE_TTL:-5m}
+      MSP_LISTEN: ":12354"
+      MSP_DATA_DIR: /var/lib/msp
+      MSP_LOG_FILE: ${MSP_LOG_FILE-/var/log/msp/backend.log}
+      MSP_EGRESS_BIND: 0.0.0.0
+      MSP_EGRESS_PORT_MIN: "${MSP_EGRESS_PORT_MIN:-17890}"
+      MSP_EGRESS_PORT_MAX: "${MSP_EGRESS_PORT_MAX:-17999}"
+      MSP_TEST_URL: ${MSP_TEST_URL:-https://www.gstatic.com/generate_204}
+    volumes:
+      - proxy-data:/var/lib/msp
+      - proxy-config:/etc/msp
+      - proxy-logs:/var/log/msp
+    ports:
+      - "${MSP_ADMIN_PORT:-12354}:12354"
+      # 只发布实际出口段；调整 MSP_EGRESS_PORT_MIN/MAX 会同步改变映射。
+      - "${MSP_EGRESS_PORT_MIN:-17890}-${MSP_EGRESS_PORT_MAX:-17999}:${MSP_EGRESS_PORT_MIN:-17890}-${MSP_EGRESS_PORT_MAX:-17999}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - model-surge
+
+volumes:
+  upstream-config:
+    name: model-surge-upstream-config
+  upstream-logs:
+    name: model-surge-upstream-logs
+  proxy-data:
+    name: model-surge-proxy-data
+  proxy-config:
+    name: model-surge-proxy-config
+  proxy-logs:
+    name: model-surge-proxy-logs
+  pgsql-config:
+    name: model-surge-upstream-pgsql-config
+  pgsql-data:
+    name: model-surge-upstream-pgsql-data
+  pgsql-logs:
+    name: model-surge-upstream-pgsql-logs
+  redis-config:
+    name: model-surge-upstream-redis-config
+  redis-data:
+    name: model-surge-upstream-redis-data
+  redis-logs:
+    name: model-surge-upstream-redis-logs
+
+networks:
+  model-surge:
+    name: model-surge

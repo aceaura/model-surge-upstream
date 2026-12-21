@@ -20,7 +20,8 @@ save 60 10000
 EOF
 fi
 # CONFIG REWRITE 还需要在配置目录创建临时文件，不能只给配置文件本身授权。
-chown redis:redis "$config_dir" "$config_file" /data
+mkdir -p /var/log/redis
+chown redis:redis "$config_dir" "$config_file" /data /var/log/redis
 
 # 交回官方 entrypoint，沿用镜像的非 root 用户切换逻辑。
-exec docker-entrypoint.sh redis-server "$config_file"
+exec docker-entrypoint.sh redis-server "$config_file" --logfile /var/log/redis/redis.log

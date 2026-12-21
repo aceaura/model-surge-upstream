@@ -14,6 +14,7 @@ type Config struct {
 	AdminKey  string
 	RedisAddr string
 	Listen    string
+	LogFile   string
 	CacheTTL  time.Duration
 	QuotaTTL  time.Duration
 
@@ -46,6 +47,7 @@ func LoadFrom(getenv Getenv) (Config, error) {
 		PGDSN:         required("MSU_PG_DSN"),
 		AdminKey:      required("MSU_ADMIN_KEY"),
 		RedisAddr:     strings.TrimSpace(getenv("MSU_REDIS_ADDR")),
+		LogFile:       strings.TrimSpace(getenv("MSU_LOG_FILE")),
 		Listen:        defaultListen,
 		CacheTTL:      defaultCacheTTL,
 		QuotaTTL:      defaultQuotaTTL,

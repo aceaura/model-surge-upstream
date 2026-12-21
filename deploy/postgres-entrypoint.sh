@@ -36,7 +36,15 @@ if [ "$missing" -eq 1 ]; then
   chown postgres:postgres "$config_dir"/postgresql.conf "$config_dir"/pg_hba.conf "$config_dir"/pg_ident.conf
 fi
 
+mkdir -p /var/log/postgresql
+chown postgres:postgres /var/log/postgresql
+
 exec docker-entrypoint.sh postgres -D "$data_dir" \
   -c config_file="$config_dir/postgresql.conf" \
   -c hba_file="$config_dir/pg_hba.conf" \
-  -c ident_file="$config_dir/pg_ident.conf"
+  -c ident_file="$config_dir/pg_ident.conf" \
+  -c logging_collector=on \
+  -c log_directory=/var/log/postgresql \
+  -c log_filename=postgresql.log \
+  -c log_rotation_age=0 \
+  -c log_truncate_on_rotation=off
