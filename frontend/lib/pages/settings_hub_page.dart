@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -46,7 +47,9 @@ class SettingsHubPage extends StatelessWidget {
                   icon: Icons.link_outlined,
                   title: '连接',
                   subtitle: initial.baseUrl.isEmpty
-                      ? '尚未配置服务地址'
+                      ? (kIsWeb && initial.complete
+                            ? '当前源（同源部署）'
+                            : '尚未配置服务地址')
                       : initial.baseUrl,
                   child: SettingsPage(
                     initial: initial,
@@ -54,8 +57,10 @@ class SettingsHubPage extends StatelessWidget {
                     embedded: true,
                   ),
                 ),
-                const SizedBox(height: 14),
-                const AutostartSection(),
+                if (!kIsWeb) ...[
+                  const SizedBox(height: 14),
+                  const AutostartSection(),
+                ],
               ],
             ),
           ),

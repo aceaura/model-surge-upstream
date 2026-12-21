@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -15,12 +16,14 @@ class SettingsPage extends StatefulWidget {
     required this.onSaved,
     this.dismissible = true,
     this.embedded = false,
+    this.connectionClientFactory,
   });
 
   final Settings initial;
   final Future<void> Function(Settings) onSaved;
   final bool dismissible;
   final bool embedded;
+  final ApiClient Function(Settings settings)? connectionClientFactory;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -38,6 +41,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _revealKey = false;
   Object? _error;
   String? _probeResult;
+  late bool _rememberMe =
+      !kIsWeb || (widget.embedded && widget.initial.rememberMe);
 
   @override
   void initState() {
@@ -56,8 +61,11 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
-  Settings get _draft =>
-      Settings(baseUrl: _baseUrl.text.trim(), adminKey: _adminKey.text.trim());
+  Settings get _draft => Settings(
+    baseUrl: _baseUrl.text.trim(),
+    adminKey: _adminKey.text.trim(),
+    rememberMe: _rememberMe,
+  );
 
   /// 草稿与已保存的配置一致即视为已连接:保存前已做过连通性探测,
   /// 且整个应用正基于这份配置运行。改掉任一字段即回到「连接」。
@@ -66,13 +74,25 @@ class _SettingsPageState extends State<SettingsPage> {
       _draft.baseUrl == widget.initial.baseUrl &&
       _draft.adminKey == widget.initial.adminKey;
 
+  String? _validateBaseUrl(String value) {
+    if (kIsWeb && value.isEmpty) return null;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      return '请输入有效的 http:// 或 https:// 服务地址';
+    }
+    return null;
+  }
+
   Future<void> _save() async {
     final draft = _draft;
-    if (!draft.complete) {
+    final urlError = _validateBaseUrl(draft.baseUrl);
+    if (urlError != null || draft.adminKey.isEmpty) {
       setState(
-        () => _error = const ValidationException(
+        () => _error = ValidationException(
           'invalid_request',
-          '服务地址与管理密钥都不能为空',
+          urlError ?? '管理密钥不能为空',
           400,
         ),
       );
@@ -83,7 +103,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _error = null;
       _probeResult = null;
     });
-    final client = ApiClient(baseUrl: draft.baseUrl, adminKey: draft.adminKey);
+    final client =
+        widget.connectionClientFactory?.call(draft) ??
+        ApiClient(baseUrl: draft.baseUrl, adminKey: draft.adminKey);
     try {
       final providers = await client.listProviders();
       await widget.onSaved(draft);
@@ -133,15 +155,19 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
+          key: const ValueKey('settings-base-url'),
           controller: _baseUrl,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: '服务地址',
-            hintText: 'http://127.0.0.1:12344',
-            border: OutlineInputBorder(),
+            hintText: kIsWeb
+                ? '同源部署留空；独立静态站填 http(s) 地址'
+                : 'http://127.0.0.1:12344',
+            border: const OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 16),
         TextField(
+          key: const ValueKey('settings-admin-key'),
           controller: _adminKey,
           obscureText: !_revealKey,
           decoration: InputDecoration(
@@ -155,6 +181,19 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 22),
+        if (kIsWeb && !widget.embedded)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: CheckboxListTile(
+              key: const ValueKey('settings-remember-me'),
+              value: _rememberMe,
+              onChanged: (v) => setState(() => _rememberMe = v ?? false),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('记住我', style: TextStyle(fontSize: 13.5)),
+            ),
+          ),
         if (_connected)
           FilledButton.icon(
             onPressed: null,
@@ -168,7 +207,12 @@ class _SettingsPageState extends State<SettingsPage> {
             label: const Text('已连接'),
           )
         else
-          BusyButton(busy: _busy, onPressed: _save, child: const Text('连接')),
+          BusyButton(
+            key: const ValueKey('settings-connect'),
+            busy: _busy,
+            onPressed: _save,
+            child: const Text('连接'),
+          ),
       ],
     );
     // 嵌入设置枢纽的可折叠分栏时:不出卡片与滚动,直接铺内容列,
@@ -188,9 +232,13 @@ class _SettingsPageState extends State<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (onboarding)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 16),
-                  child: Text('首次使用请先填写配置中心地址与管理密钥。'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(
+                    kIsWeb
+                        ? '请输入管理密钥登录。同源部署留空服务地址；独立静态站需填写后端地址。'
+                        : '首次使用请先填写配置中心地址与管理密钥。',
+                  ),
                 ),
               Card(
                 child: Padding(

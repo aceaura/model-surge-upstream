@@ -4,19 +4,21 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 )
 
 type Config struct {
-	PGDSN     string
-	AdminKey  string
-	RedisAddr string
-	Listen    string
-	LogFile   string
-	CacheTTL  time.Duration
-	QuotaTTL  time.Duration
+	PGDSN       string
+	AdminKey    string
+	CORSOrigins []string
+	RedisAddr   string
+	Listen      string
+	LogFile     string
+	CacheTTL    time.Duration
+	QuotaTTL    time.Duration
 
 	EgressTestURL string
 }
@@ -61,6 +63,9 @@ func LoadFrom(getenv Getenv) (Config, error) {
 		cfg.Listen = v
 	}
 	var err error
+	if cfg.CORSOrigins, err = parseCORSOrigins(getenv("MSU_CORS_ORIGINS")); err != nil {
+		return Config{}, err
+	}
 	if cfg.CacheTTL, err = duration(getenv, "MSU_CACHE_TTL", defaultCacheTTL); err != nil {
 		return Config{}, err
 	}
@@ -71,6 +76,27 @@ func LoadFrom(getenv Getenv) (Config, error) {
 		cfg.EgressTestURL = v
 	}
 	return cfg, nil
+}
+
+func parseCORSOrigins(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var origins []string
+	for _, part := range strings.Split(raw, ",") {
+		origin := strings.TrimSpace(part)
+		if origin == "" {
+			continue
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+			(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery ||
+			parsed.Fragment != "" || strings.Contains(origin, "#") || parsed.User != nil {
+			return nil, fmt.Errorf("invalid MSU_CORS_ORIGINS: entries must be absolute http(s) origins without path, query, fragment, or user information")
+		}
+		origins = append(origins, origin)
+	}
+	return origins, nil
 }
 
 func duration(getenv Getenv, key string, fallback time.Duration) (time.Duration, error) {

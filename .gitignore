@@ -6,3 +6,5 @@
 *.db-journal
 data/
 upstream.yaml
+backend/httpapi/adminweb/dist/*
+!backend/httpapi/adminweb/dist/index.html

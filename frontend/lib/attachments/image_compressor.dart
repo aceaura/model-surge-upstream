@@ -1,16 +1,17 @@
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import 'image_compression_web.dart'
+    if (dart.library.io) 'image_compression_io.dart';
 import 'image_source.dart';
 
 /// 超限图片自动转 JPEG 压缩（2026-12-01 用户定：粘贴/选图超 4 MB 不再直接
 /// 拒，解码后按质量/尺寸阶梯逐档试，压进 maxImageBytes 即入队）。
 /// 只有解不开码或压到最低档仍超限才返回 null（调用方按原规则拒收）。
-/// 解码/编码是 CPU 重活，放 isolate 跑，不卡 UI 线程。
+/// IO 解码/编码是 CPU 重活，放 isolate 跑，不卡 UI 线程。
 Future<PendingImage?> compressOversize(PendingImage source) {
-  return Isolate.run(() => _compress(source.bytes));
+  return runImageCompression(source, _compress);
 }
 
 /// 质量/尺寸阶梯：先保尺寸降质量，再逐步缩尺寸。截图类内容首档

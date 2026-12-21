@@ -34,6 +34,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RedisAddr != "" {
 		t.Errorf("RedisAddr = %q, want empty", cfg.RedisAddr)
 	}
+	if cfg.CORSOrigins != nil {
+		t.Errorf("CORSOrigins = %#v, want nil", cfg.CORSOrigins)
+	}
 }
 
 func TestLoadMissingRequired(t *testing.T) {
@@ -126,5 +129,46 @@ func TestLoadEgressOverrides(t *testing.T) {
 	}
 	if cfg.EgressTestURL != "https://example.test/health" {
 		t.Errorf("EgressTestURL = %q", cfg.EgressTestURL)
+	}
+}
+
+func TestLoadCORSOrigins(t *testing.T) {
+	env := fullEnv()
+	env["MSU_CORS_ORIGINS"] = " https://admin.example.com, , http://localhost:8080/ ,,https://other.example "
+	cfg, err := LoadFrom(envOf(env))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"https://admin.example.com", "http://localhost:8080/", "https://other.example"}
+	if len(cfg.CORSOrigins) != len(want) {
+		t.Fatalf("CORSOrigins = %#v, want %#v", cfg.CORSOrigins, want)
+	}
+	for i := range want {
+		if cfg.CORSOrigins[i] != want[i] {
+			t.Fatalf("CORSOrigins = %#v, want %#v", cfg.CORSOrigins, want)
+		}
+	}
+}
+
+func TestLoadInvalidCORSOrigins(t *testing.T) {
+	for _, value := range []string{
+		"file://admin.example.com",
+		"admin.example.com",
+		"https://admin.example.com/console",
+		"https://admin.example.com?tenant=one",
+		"https://admin.example.com#console",
+		"https://user@admin.example.com",
+	} {
+		t.Run(value, func(t *testing.T) {
+			env := fullEnv()
+			env["MSU_CORS_ORIGINS"] = value
+			_, err := LoadFrom(envOf(env))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), "MSU_CORS_ORIGINS") {
+				t.Errorf("error %q should name MSU_CORS_ORIGINS", err)
+			}
+		})
 	}
 }

@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -14,21 +14,23 @@ import '../ui/provider_avatar.dart';
 import '../ui/styled_dropdown.dart';
 import '../ui/unsaved_changes.dart';
 import '../ui/top_toast.dart';
+import 'account_form_platform_web.dart'
+    if (dart.library.io) 'account_form_platform_io.dart' as platform;
 
 /// 本机用户目录(Windows 取 USERPROFILE,其余取 HOME)。
 String userHomeDir() =>
-    Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    platform.environment['USERPROFILE'] ?? platform.environment['HOME'] ?? '';
 
 /// codex CLI 登录态路径(~/.codex/auth.json)。
 String codexCliAuthPath() {
   final home = debugCodexHomeOverride ?? userHomeDir();
-  return '$home${Platform.pathSeparator}.codex${Platform.pathSeparator}auth.json';
+  return '$home${platform.pathSeparator}.codex${platform.pathSeparator}auth.json';
 }
 
 /// Codex App 登录态路径:桌面应用的 ChatGPT 订阅登录由 CC Switch 保管。
 String codexAppAuthPath() {
   final home = debugCodexHomeOverride ?? userHomeDir();
-  return '$home${Platform.pathSeparator}.cc-switch${Platform.pathSeparator}codex_oauth_auth.json';
+  return '$home${platform.pathSeparator}.cc-switch${platform.pathSeparator}codex_oauth_auth.json';
 }
 
 /// codex CLI auth.json:取 tokens.refresh_token / tokens.account_id;
@@ -70,7 +72,7 @@ String? debugKiroHomeOverride;
 String kiroCacheDir() {
   final home = debugKiroHomeOverride ?? userHomeDir();
   if (home.isEmpty) throw const FormatException('无法定位用户目录');
-  return [home, '.aws', 'sso', 'cache'].join(Platform.pathSeparator);
+  return [home, '.aws', 'sso', 'cache'].join(platform.pathSeparator);
 }
 
 Map<String, dynamic> _kiroJson(String text) {
@@ -136,15 +138,16 @@ Map<String, String> parseKiroCredentialJson(String text) {
 
 /// 不枚举目录,不接受外部路径;拒绝路径穿越及逃逸缓存目录的符号链接。
 Map<String, dynamic> _readKiroCacheDocument(String filename) {
-  final root = Directory(kiroCacheDir()).resolveSymbolicLinksSync();
-  final file = File('$root${Platform.pathSeparator}$filename');
-  final resolved = file.resolveSymbolicLinksSync();
-  final parent = File(resolved).parent.path;
-  if ((Platform.isWindows ? parent.toLowerCase() : parent) !=
-      (Platform.isWindows ? root.toLowerCase() : root)) {
+  final root = platform.resolveDirectorySymbolicLinksSync(kiroCacheDir());
+  final resolved = platform.resolveFileSymbolicLinksSync(
+    '$root${platform.pathSeparator}$filename',
+  );
+  final parent = platform.fileParentPath(resolved);
+  if ((platform.isWindows ? parent.toLowerCase() : parent) !=
+      (platform.isWindows ? root.toLowerCase() : root)) {
     throw const FormatException('Kiro 缓存文件必须位于缓存目录内');
   }
-  return _kiroJson(File(resolved).readAsStringSync());
+  return _kiroJson(platform.readFileAsStringSync(resolved));
 }
 
 /// 手动 JSON 与 App 导入共用 SSO hash 匹配,仅在存在 hash 时读注册文件。
@@ -173,14 +176,14 @@ Map<String, String> importKiroCredentialJson(String text) {
 String kiroGlobalStorageDir() {
   const tail = ['Kiro', 'User', 'globalStorage', 'kiro.kiroagent'];
   final override = debugKiroHomeOverride;
-  final sep = Platform.pathSeparator;
+  final sep = platform.pathSeparator;
   if (override != null) return [override, ...tail].join(sep);
-  if (Platform.isWindows) {
-    final appData = Platform.environment['APPDATA'] ?? '';
+  if (platform.isWindows) {
+    final appData = platform.environment['APPDATA'] ?? '';
     return [appData, ...tail].join(sep);
   }
   final home = userHomeDir();
-  if (Platform.isMacOS) {
+  if (platform.isMacOS) {
     return [home, 'Library', 'Application Support', ...tail].join(sep);
   }
   return [home, '.config', ...tail].join(sep);
@@ -194,13 +197,14 @@ Map<String, String> loadKiroAppCredentials() {
     jsonEncode(_readKiroCacheDocument('kiro-auth-token.json')),
   );
   if (credential['profile_arn']!.isEmpty) {
-    final profile = File(
-      [kiroGlobalStorageDir(), 'profile.json'].join(Platform.pathSeparator),
-    );
-    if (profile.existsSync()) {
+    final profile = [
+      kiroGlobalStorageDir(),
+      'profile.json',
+    ].join(platform.pathSeparator);
+    if (platform.fileExistsSync(profile)) {
       String? arn;
       try {
-        final value = _kiroJson(profile.readAsStringSync())['arn'];
+        final value = _kiroJson(platform.readFileAsStringSync(profile))['arn'];
         if (value is String) arn = value.trim();
       } on FormatException {
         // profile.json 只是补充来源,损坏不阻断 token 导入。
@@ -217,9 +221,9 @@ Map<String, String> loadKiroAppCredentials() {
 String kimiDesktopLeveldbDir() {
   final override = debugKimiDesktopDirOverride;
   if (override != null) return override;
-  final appData = Platform.environment['APPDATA'] ?? '';
-  return '$appData${Platform.pathSeparator}kimi-desktop'
-      '${Platform.pathSeparator}Local Storage${Platform.pathSeparator}leveldb';
+  final appData = platform.environment['APPDATA'] ?? '';
+  return '$appData${platform.pathSeparator}kimi-desktop'
+      '${platform.pathSeparator}Local Storage${platform.pathSeparator}leveldb';
 }
 
 /// 测试覆写:指向临时 leveldb 目录,避免碰真实 kimi-desktop 数据。
@@ -1168,12 +1172,13 @@ class _AccountFormState extends State<AccountForm> {
         _checkItem(done: hasToken, name: '网页会话 Token', desc: '月度会员额度查询链的凭据'),
       ],
       buttons: [
-        OutlinedButton.icon(
-          key: const ValueKey('kimi-autofill-desktop'),
-          icon: const Icon(Icons.desktop_windows_outlined, size: 18),
-          label: const Text('从 kimi-desktop 导入'),
-          onPressed: _fillKimiWebToken,
-        ),
+        if (!kIsWeb)
+          OutlinedButton.icon(
+            key: const ValueKey('kimi-autofill-desktop'),
+            icon: const Icon(Icons.desktop_windows_outlined, size: 18),
+            label: const Text('从 kimi-desktop 导入'),
+            onPressed: _fillKimiWebToken,
+          ),
       ],
       detailsToggleKey: const ValueKey('kimi-web-details-toggle'),
       details: [
@@ -1214,15 +1219,11 @@ class _AccountFormState extends State<AccountForm> {
   /// 填入。本地小文件,同步读避免异步缝隙里表单已销毁。
   void _fillKimiWebToken() {
     try {
-      final dir = Directory(kimiDesktopLeveldbDir());
-      if (!dir.existsSync()) {
+      final dir = kimiDesktopLeveldbDir();
+      if (!platform.directoryExistsSync(dir)) {
         throw const FormatException('未找到 kimi-desktop 本地存储(请先安装并登录)');
       }
-      final blobs = dir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.log') || f.path.endsWith('.ldb'))
-          .map((f) => f.readAsBytesSync());
+      final blobs = platform.readKimiDesktopBlobs(dir);
       final token = parseKimiWebRefreshToken(blobs);
       setState(() => _webRefreshToken.text = token);
       TopToast.show(context, '已填入 kimi-desktop 的网页会话登录态');
@@ -1437,15 +1438,16 @@ class _AccountFormState extends State<AccountForm> {
         ),
       ],
       buttons: [
-        OutlinedButton.icon(
-          key: const ValueKey('kiro-autofill-app'),
-          icon: Icon(
-            hasRefresh ? Icons.refresh : Icons.file_download_outlined,
-            size: 18,
+        if (!kIsWeb)
+          OutlinedButton.icon(
+            key: const ValueKey('kiro-autofill-app'),
+            icon: Icon(
+              hasRefresh ? Icons.refresh : Icons.file_download_outlined,
+              size: 18,
+            ),
+            label: Text(hasRefresh ? '从 Kiro App 重新导入' : '从 Kiro App 导入'),
+            onPressed: _fillKiroApp,
           ),
-          label: Text(hasRefresh ? '从 Kiro App 重新导入' : '从 Kiro App 导入'),
-          onPressed: _fillKiroApp,
-        ),
       ],
       detailsToggleKey: const ValueKey('kiro-details-toggle'),
       details: _kiroDetailFields(),
@@ -1586,7 +1588,7 @@ class _AccountFormState extends State<AccountForm> {
   void _fillKiroApp() {
     try {
       _applyKiroCredentials(loadKiroAppCredentials());
-    } on FileSystemException {
+    } on platform.FileSystemException {
       TopToast.show(context, '无法读取 Kiro App 缓存,请先登录 Kiro App', error: true);
     } on FormatException catch (e) {
       TopToast.show(context, e.message.toString(), error: true);
@@ -1622,20 +1624,22 @@ class _AccountFormState extends State<AccountForm> {
         ),
       ],
       buttons: [
-        OutlinedButton.icon(
-          key: const ValueKey('oauth-autofill-cli'),
-          icon: const Icon(Icons.terminal_outlined, size: 18),
-          label: const Text('从 codex CLI 导入'),
-          onPressed: () =>
-              _fillFrom('codex CLI', codexCliAuthPath(), parseCodexCliAuth),
-        ),
-        OutlinedButton.icon(
-          key: const ValueKey('oauth-autofill-app'),
-          icon: const Icon(Icons.bolt_outlined, size: 18),
-          label: const Text('从 Codex App 导入'),
-          onPressed: () =>
-              _fillFrom('Codex App', codexAppAuthPath(), parseCodexAppAuth),
-        ),
+        if (!kIsWeb)
+          OutlinedButton.icon(
+            key: const ValueKey('oauth-autofill-cli'),
+            icon: const Icon(Icons.terminal_outlined, size: 18),
+            label: const Text('从 codex CLI 导入'),
+            onPressed: () =>
+                _fillFrom('codex CLI', codexCliAuthPath(), parseCodexCliAuth),
+          ),
+        if (!kIsWeb)
+          OutlinedButton.icon(
+            key: const ValueKey('oauth-autofill-app'),
+            icon: const Icon(Icons.bolt_outlined, size: 18),
+            label: const Text('从 Codex App 导入'),
+            onPressed: () =>
+                _fillFrom('Codex App', codexAppAuthPath(), parseCodexAppAuth),
+          ),
       ],
       detailsToggleKey: const ValueKey('oauth-details-toggle'),
       details: _oauthDetailFields(masked),
@@ -1702,13 +1706,13 @@ class _AccountFormState extends State<AccountForm> {
     (String, String) Function(String) parse,
   ) {
     try {
-      final (rt, id) = parse(File(path).readAsStringSync());
+      final (rt, id) = parse(platform.readFileAsStringSync(path));
       setState(() {
         _refreshToken.text = rt;
         _accountId.text = id;
       });
       TopToast.show(context, '已填入 $label 的登录态');
-    } on FileSystemException {
+    } on platform.FileSystemException {
       TopToast.show(context, '未找到 $label 的登录态($path)', error: true);
     } on FormatException catch (e) {
       TopToast.show(context, '$label: ${e.message}', error: true);

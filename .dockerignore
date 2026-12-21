@@ -1,0 +1,9 @@
+.git
+.env
+frontend/build
+frontend/.dart_tool
+frontend/windows
+**/*.log
+NVIDIA Corporation
+.kiro
+.qoder

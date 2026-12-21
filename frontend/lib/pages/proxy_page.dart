@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -8,6 +7,8 @@ import '../api_client.dart';
 import '../theme.dart';
 import '../ui/feedback.dart';
 import '../ui/top_toast.dart';
+import 'proxy_network_web.dart'
+    if (dart.library.io) 'proxy_network_io.dart';
 
 /// 代理转发面配置：独立端口、独立密钥，把命名模型按各协议原生形态
 /// 暴露给客户端（不做协议转化）。改动点「应用配置」后服务端立即重绑监听。
@@ -109,7 +110,10 @@ class _ProxyPageState extends State<ProxyPage> {
       setState(() => _displayHost = '127.0.0.1');
       return;
     }
-    final host = Uri.tryParse(widget.client.baseUrl)?.host ?? '';
+    final base = widget.client.baseUrl.isEmpty
+        ? Uri.base
+        : Uri.tryParse(widget.client.baseUrl);
+    final host = base?.host ?? '';
     if (host.isNotEmpty &&
         host != '127.0.0.1' &&
         host != 'localhost' &&
@@ -118,22 +122,12 @@ class _ProxyPageState extends State<ProxyPage> {
       return;
     }
     try {
-      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      String? best;
-      var bestScore = 0;
-      for (final i in ifs) {
-        if (_isVirtualInterface(i.name)) continue;
-        for (final a in i.addresses) {
-          if (a.isLoopback) continue;
-          final score = _lanScore(a.address);
-          if (score > bestScore) {
-            best = a.address;
-            bestScore = score;
-          }
-        }
-      }
+      final best = await findLanAddress(
+        isVirtualInterface: _isVirtualInterface,
+        scoreAddress: _lanScore,
+      );
       if (best != null && mounted) {
-        setState(() => _displayHost = best!);
+        setState(() => _displayHost = best);
       }
     } catch (_) {
       // 取不到就停在 127.0.0.1，地址区降级为占位展示。

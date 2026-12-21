@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/aceaura/model-surge-upstream/backend/account"
+	"github.com/aceaura/model-surge-upstream/backend/apperr"
 	"github.com/aceaura/model-surge-upstream/backend/chat"
 	"github.com/aceaura/model-surge-upstream/backend/credential"
+	"github.com/aceaura/model-surge-upstream/backend/httpapi/adminweb"
 	"github.com/aceaura/model-surge-upstream/backend/model"
 	"github.com/aceaura/model-surge-upstream/backend/provider"
 	"github.com/aceaura/model-surge-upstream/backend/proxysettings"
@@ -137,6 +139,7 @@ type Deps struct {
 	EgressCatalog  EgressCatalog
 	Activity       Activity
 	AdminKey       string
+	CORSOrigins    []string
 }
 
 func NewServer(d Deps) http.Handler {
@@ -192,9 +195,18 @@ func NewServer(d Deps) http.Handler {
 	admin.HandleFunc("DELETE /admin/egress/proxies/{id}", h.deleteEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxies/{id}/test", h.testEgressProfile)
 	admin.HandleFunc("POST /admin/egress/proxy-test", h.testEgressDraft)
-	mux.Handle("/admin/", requireKey(d.AdminKey, admin))
+	admin.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeCode(w, apperr.NotFound, "route not found")
+	})
+	protectedAdmin := requireKey(d.AdminKey, admin)
+	mux.Handle("/admin", protectedAdmin)
+	mux.Handle("/admin/", protectedAdmin)
+	// 旧数据面路由已移除，不能让 SPA 回退把它们重新变成成功响应。
+	mux.Handle("/v1", http.NotFoundHandler())
+	mux.Handle("/v1/", http.NotFoundHandler())
+	mux.Handle("/", adminweb.Handler())
 
-	return mux
+	return withCORS(mux, d.CORSOrigins)
 }
 
 type handler Deps

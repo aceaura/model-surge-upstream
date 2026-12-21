@@ -1,5 +1,5 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'api_client.dart';
 import 'models.dart';
@@ -15,25 +15,16 @@ import 'settings_store.dart';
 import 'theme.dart';
 import 'ui/page_entrance.dart';
 import 'ui/unsaved_changes.dart';
+import 'window_bootstrap_io.dart'
+    if (dart.library.js_interop) 'window_bootstrap_web.dart';
 
 /// 应用版本号(侧栏展示;发版时与 pubspec version 同步)。
 const kAppVersion = '1.0.0';
+const kWindowTitle = 'ModelSurge Upstream 配置中心';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await windowManager.ensureInitialized();
-  await windowManager.waitUntilReadyToShow(
-    const WindowOptions(
-      size: Size(1180, 760),
-      minimumSize: Size(900, 600),
-      title: 'ModelSurge Upstream 配置中心',
-      titleBarStyle: TitleBarStyle.normal,
-    ),
-    () async {
-      await windowManager.show();
-      await windowManager.focus();
-    },
-  );
+  await bootstrapWindow(kWindowTitle);
   runApp(const AdminApp());
 }
 
@@ -43,7 +34,7 @@ class AdminApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ModelSurge Upstream 配置中心',
+      title: kWindowTitle,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       darkTheme: buildAppDarkTheme(),
@@ -55,13 +46,18 @@ class AdminApp extends StatelessWidget {
 /// 应用外壳:左侧固定侧边栏(品牌头 + 分组导航 + 底部连接信息),右侧页面区。
 /// 未完成初始配置时整页显示连接设置(无侧栏)。
 class AdminShell extends StatefulWidget {
-  const AdminShell({super.key, this.store, ApiClient? client})
-    : _injectedClient = client;
+  const AdminShell({
+    super.key,
+    this.store,
+    ApiClient? client,
+    this.connectionClientFactory,
+  }) : _injectedClient = client;
 
   final SettingsStore? store;
 
   /// Widget 测试注入；生产路径仍按连接设置创建客户端。
   final ApiClient? _injectedClient;
+  final ApiClient Function(Settings settings)? connectionClientFactory;
 
   @override
   State<AdminShell> createState() => _AdminShellState();
@@ -99,15 +95,23 @@ class _AdminShellState extends State<AdminShell> {
   }
 
   ApiClient _clientFor(Settings s) =>
+      widget._injectedClient ??
       ApiClient(baseUrl: s.baseUrl, adminKey: s.adminKey);
 
   Future<void> _apply(Settings s) async {
-    await _store.save(s);
+    if (kIsWeb && !s.rememberMe) {
+      await _store.clear();
+    } else {
+      await _store.save(s);
+    }
     if (!mounted) return;
+    final previous = _client;
+    final next = s.complete ? _clientFor(s) : null;
+    if (previous != null && !identical(previous, next)) previous.close();
     setState(() {
-      _client?.close();
       _settings = s;
-      _client = _clientFor(s);
+      _client = next;
+      if (next == null) _page = 'accounts';
     });
   }
 
@@ -155,6 +159,7 @@ class _AdminShellState extends State<AdminShell> {
         initial: settings,
         onSaved: _apply,
         dismissible: false,
+        connectionClientFactory: widget.connectionClientFactory,
       );
     }
 
@@ -355,6 +360,7 @@ class _AdminShellState extends State<AdminShell> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: InkWell(
+        key: ValueKey('nav-${item.id}'),
         borderRadius: BorderRadius.circular(10),
         onTap: () => _onNav(item.id),
         child: Container(

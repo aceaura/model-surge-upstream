@@ -41,7 +41,9 @@ services:
 
   backend:
     container_name: model-surge-upstream-backend
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     # 固定 hostname:kiro 设备指纹由 hostname+username 派生,不固定则每次
     # 容器重建指纹漂移,上游视为同号频繁换设备(风控异常特征)。
@@ -51,6 +53,7 @@ services:
       MSU_REDIS_ADDR: ${MSU_REDIS_ADDR-redis:6379}
       # 密钥必须从环境传入，无默认值：缺失时服务启动即失败。
       MSU_ADMIN_KEY: ${MSU_ADMIN_KEY:?MSU_ADMIN_KEY is required}
+      MSU_CORS_ORIGINS: ${MSU_CORS_ORIGINS-}
       MSU_LISTEN: ":12344"
       MSU_LOG_FILE: ${MSU_LOG_FILE-/var/log/msu/backend.log}
     volumes:

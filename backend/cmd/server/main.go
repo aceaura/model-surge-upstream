@@ -122,6 +122,7 @@ func run() error {
 		EgressCatalog:  egressService,
 		Activity:       act,
 		AdminKey:       cfg.AdminKey,
+		CORSOrigins:    cfg.CORSOrigins,
 	}))
 
 	srv := &http.Server{

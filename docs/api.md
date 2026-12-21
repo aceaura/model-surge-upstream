@@ -17,7 +17,7 @@
 | 分组 | 前缀 | 密钥 | 用途 |
 |---|---|---|---|
 | 健康检查 | `/healthz` | 无 | 依赖就绪状态 |
-| 管理面 | `/admin/*` | `MSU_ADMIN_KEY` | 配置管理与内置对话（桌面客户端使用） |
+| 管理面 | `/admin/*` | `MSU_ADMIN_KEY` | 配置管理与内置对话（桌面与 Web 客户端使用） |
 | 代理转发面 | 独立端口（默认 `:12344`，管理面可改） | `proxy_settings.api_key`（管理面配置，§6） | 数据面透明转发（第三方客户端使用） |
 
 管理面使用 Bearer 管理密钥。代理转发面单独监听、单独密钥，未配置密钥时不监听；两套密钥互不通用。
@@ -38,7 +38,9 @@
 http://<host>:<port>
 ```
 
-默认监听 `:12344`（环境变量 `MSU_LISTEN`，见附录 A）。
+默认监听 `:12344`（环境变量 `MSU_LISTEN`，见附录 A）。后端在同地址托管 Flutter Web 管理端，浏览器打开 `http://<host>:<port>/` 即可登录；静态资源仅接受 GET/HEAD，未知路径回退 `index.html`，`/admin/*` 的鉴权与 JSON 错误响应不受回退影响。
+
+Web 管理端也可把 `frontend/build/web/` 发布为独立静态站，在登录页填写本服务地址。跨域来源必须通过 `MSU_CORS_ORIGINS` 显式加入白名单；默认不开放 CORS。
 
 ### 2.2 认证
 
@@ -1277,6 +1279,7 @@ AI 客户端将 Base URL 指向转发面监听地址、使用 `proxy-key`，即�
 |---|---|---|---|
 | `MSU_PG_DSN` | 是 | — | PostgreSQL 连接串，如 `postgres://msu:msu@localhost:5432/msu` |
 | `MSU_ADMIN_KEY` | 是 | — | 管理面密钥；**无默认值**，缺失时进程拒绝启动 |
+| `MSU_CORS_ORIGINS` | 否 | 空（关闭 CORS） | 独立 Web 管理端允许来源，逗号分隔的绝对 HTTP(S) origin，不含路径、查询或用户信息；不允许凭据 |
 | `MSU_LISTEN` | 否 | `:12344` | HTTP 监听地址 |
 | `MSU_REDIS_ADDR` | 否 | — | Redis 地址；缺省 = 不启用缓存（`/healthz` 的 `cache` 恒 `false`，读写直连 PG） |
 | `MSU_CACHE_TTL` | 否 | `5m` | 账号/模型缓存 TTL |

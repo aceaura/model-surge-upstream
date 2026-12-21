@@ -1,15 +1,21 @@
 /// 服务地址与管理密钥的本机持久化。
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Settings {
-  const Settings({required this.baseUrl, required this.adminKey});
+  const Settings({
+    required this.baseUrl,
+    required this.adminKey,
+    this.rememberMe = true,
+  });
 
   final String baseUrl;
   final String adminKey;
+  final bool rememberMe;
 
-  bool get complete => baseUrl.isNotEmpty && adminKey.isNotEmpty;
+  bool get complete => adminKey.isNotEmpty && (kIsWeb || baseUrl.isNotEmpty);
 
   static const empty = Settings(baseUrl: '', adminKey: '');
 }
@@ -30,6 +36,12 @@ class SettingsStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_baseUrlKey, settings.baseUrl);
     await prefs.setString(_adminKeyKey, settings.adminKey);
+  }
+
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_baseUrlKey);
+    await prefs.remove(_adminKeyKey);
   }
 }
 

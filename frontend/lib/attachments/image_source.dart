@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:pasteboard/pasteboard.dart';
+
+import 'image_clipboard_web.dart'
+    if (dart.library.io) 'image_clipboard_io.dart';
 
 /// 待发图片的张数与单张大小上限，与服务端 validateImages 对齐，
 /// 前端先拦一道避免把注定失败的请求发出去。
@@ -26,7 +28,7 @@ abstract class ImageSource {
   Future<PendingImage?> readClipboard();
 }
 
-/// 生产实现：file_selector 选文件 + pasteboard 读剪贴板截图。
+/// 生产实现：file_selector 选文件，IO 上用 pasteboard 读剪贴板截图。
 class SystemImageSource implements ImageSource {
   static const _extensions = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 
@@ -60,7 +62,7 @@ class SystemImageSource implements ImageSource {
   @override
   Future<PendingImage?> readClipboard() async {
     // pasteboard 读出的剪贴板图统一是 PNG 字节。
-    final bytes = await Pasteboard.image;
+    final bytes = await readClipboardImage();
     if (bytes == null || bytes.isEmpty) return null;
     return PendingImage(mime: 'image/png', bytes: bytes);
   }
