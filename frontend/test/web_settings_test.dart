@@ -105,12 +105,8 @@ void main() {
 
       expect(find.byKey(const ValueKey('settings-remember-me')), findsOneWidget);
       expect(
-        tester
-            .widget<CheckboxListTile>(
-              find.byKey(const ValueKey('settings-remember-me')),
-            )
-            .value,
-        isFalse,
+        find.byKey(const ValueKey('settings-remember-me-check')),
+        findsNothing,
       );
       await tester.enterText(
         find.byKey(const ValueKey('settings-admin-key')),
@@ -130,6 +126,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('settings-remember-me')));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-remember-me-check')),
+        findsOneWidget,
+      );
       await tester.enterText(
         find.byKey(const ValueKey('settings-admin-key')),
         'secret',

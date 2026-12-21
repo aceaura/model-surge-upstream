@@ -180,20 +180,59 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ),
-        const SizedBox(height: 22),
         if (kIsWeb && !widget.embedded)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: CheckboxListTile(
-              key: const ValueKey('settings-remember-me'),
-              value: _rememberMe,
-              onChanged: (v) => setState(() => _rememberMe = v ?? false),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('记住我', style: TextStyle(fontSize: 13.5)),
+            padding: const EdgeInsets.only(top: 8, bottom: 18),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                button: true,
+                checked: _rememberMe,
+                label: '记住我',
+                child: InkWell(
+                  key: const ValueKey('settings-remember-me'),
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => setState(() => _rememberMe = !_rememberMe),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 6, 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: _rememberMe ? t.primary : t.surface,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: _rememberMe ? t.primary : t.faint,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: _rememberMe
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  key: ValueKey('settings-remember-me-check'),
+                                  size: 14,
+                                  color: Colors.white,
+                                )
+                              : null,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '记住我',
+                          style: TextStyle(fontSize: 13, color: t.dim),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
+          )
+        else
+          const SizedBox(height: 22),
         if (_connected)
           FilledButton.icon(
             onPressed: null,
