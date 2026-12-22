@@ -299,17 +299,6 @@ class _SettingsPageState extends State<SettingsPage> {
                     color: t.ink,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  kIsWeb
-                      ? '请输入管理密钥登录。同源部署留空服务地址；独立静态站需填写后端地址。'
-                      : '首次使用请先填写配置中心地址与管理密钥。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: t.dim,
-                  ),
-                ),
                 const SizedBox(height: 16),
               ],
               Card(

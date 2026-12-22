@@ -122,6 +122,10 @@ void main() {
     expect(logo.width, 56);
     expect(logo.height, 56);
     expect(find.text('ModelSurge Upstream 配置中心'), findsOneWidget);
+    final removedText = kIsWeb
+        ? '请输入管理密钥登录。同源部署留空服务地址；独立静态站需填写后端地址。'
+        : '首次使用请先填写配置中心地址与管理密钥。';
+    expect(find.text(removedText), findsNothing);
     expect(find.byKey(const ValueKey('settings-admin-key')), findsOneWidget);
   });
 
