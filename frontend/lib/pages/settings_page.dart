@@ -278,15 +278,40 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (onboarding)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(
-                    kIsWeb
-                        ? '请输入管理密钥登录。同源部署留空服务地址；独立静态站需填写后端地址。'
-                        : '首次使用请先填写配置中心地址与管理密钥。',
+              if (onboarding) ...[
+                Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.asset(
+                      'assets/logo.png',
+                      width: 56,
+                      height: 56,
+                    ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                Text(
+                  'ModelSurge Upstream 配置中心',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: t.ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  kIsWeb
+                      ? '请输入管理密钥登录。同源部署留空服务地址；独立静态站需填写后端地址。'
+                      : '首次使用请先填写配置中心地址与管理密钥。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: t.dim,
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(22),

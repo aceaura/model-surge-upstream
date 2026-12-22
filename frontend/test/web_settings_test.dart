@@ -114,6 +114,17 @@ Future<void> _pumpSettingsHub(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('onboarding shows the product logo and title', (tester) async {
+    await _pumpShell(tester, MemorySettingsStore(Settings.empty));
+
+    final logo = tester.widget<Image>(find.byType(Image));
+    expect((logo.image as AssetImage).assetName, 'assets/logo.png');
+    expect(logo.width, 56);
+    expect(logo.height, 56);
+    expect(find.text('ModelSurge Upstream 配置中心'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-admin-key')), findsOneWidget);
+  });
+
   group('startup-pinned config', () {
     testWidgets('url and key both pinned skip the sign-in form', (tester) async {
       final store = MemorySettingsStore(Settings.empty);
