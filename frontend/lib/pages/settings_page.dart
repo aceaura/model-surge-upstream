@@ -78,7 +78,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _draft.adminKey == widget.initial.adminKey;
 
   String? _validateBaseUrl(String value) {
-    if (kIsWeb && value.isEmpty) return null;
+    if (kIsWeb && (value.isEmpty || value == '/')) return null;
     final uri = Uri.tryParse(value);
     if (uri == null ||
         !(uri.scheme == 'http' || uri.scheme == 'https') ||

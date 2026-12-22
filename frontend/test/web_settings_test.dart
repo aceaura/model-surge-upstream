@@ -213,6 +213,29 @@ void main() {
       expect(find.byKey(const ValueKey('nav-accounts')), findsOneWidget);
     });
 
+    testWidgets('pinned slash signs in same-origin without an address field', (
+      tester,
+    ) async {
+      final store = MemorySettingsStore(Settings.empty);
+      await _pumpShell(
+        tester,
+        store,
+        runtimeConfig: const MspRuntimeConfig(serverUrl: '/'),
+        settle: false,
+      );
+
+      expect(find.byKey(const ValueKey('settings-base-url')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('settings-admin-key')),
+        'secret',
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-connect')));
+      await _fixedPump(tester);
+
+      expect(find.text('请输入有效的 http:// 或 https:// 服务地址'), findsNothing);
+      expect(find.byKey(const ValueKey('nav-accounts')), findsOneWidget);
+    });
+
     testWidgets('remember me persists the admin key', (tester) async {
       final store = MemorySettingsStore(Settings.empty);
       await _pumpShell(tester, store);
