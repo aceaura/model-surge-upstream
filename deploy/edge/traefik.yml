@@ -11,11 +11,12 @@ entryPoints:
     address: ":443"
 
 certificatesResolvers:
-  stepca:
+  letsencrypt:
     acme:
-      caServer: https://ca.modelsurge.com:9000/acme/acme/directory
+      caServer: https://acme-v02.api.letsencrypt.org/directory
       storage: /acme/acme.json
-      tlsChallenge: {}
+      httpChallenge:
+        entryPoint: web
 
 providers:
   docker:

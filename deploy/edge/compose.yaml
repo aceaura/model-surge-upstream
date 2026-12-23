@@ -1,56 +1,25 @@
-# model-surge-edge：Traefik + step-ca 内网 TLS 入口，独立于 model-surge 主 stack。
-# 启动（.env 放本目录，权限 600，至少含 STEPCA_PASSWORD=<随机口令>）：
-#   sudo docker compose -p model-surge-edge -f deploy/edge/compose.yaml up -d step-ca
-#   # 等 step-ca 卷生成 certs/root_ca.crt 后再起 Traefik（ACME 客户端要信任它）：
-#   sudo docker compose -p model-surge-edge -f deploy/edge/compose.yaml up -d traefik
-# step-ca 初始化口令只存在于本目录 .env 或卷内，不进仓库。
+# model-surge-edge：Traefik 公网 TLS 入口，独立于 model-surge 主 stack。
+# 证书：Let's Encrypt（HTTP-01）。要求 proxy/upstream/relay.modelsurge.com
+# 的 A 记录指向本机公网 IP，且公网 80/443 可达。
+#   sudo docker compose -p model-surge-edge -f deploy/edge/compose.yaml up -d
 services:
-  step-ca:
-    image: smallstep/step-ca:latest
-    container_name: model-surge-edge-stepca
-    restart: unless-stopped
-    environment:
-      DOCKER_STEPCA_INIT_NAME: ModelSurge Internal CA
-      DOCKER_STEPCA_INIT_DNS_NAMES: ca.modelsurge.com,step-ca,localhost
-      DOCKER_STEPCA_INIT_ACME: "true"
-      DOCKER_STEPCA_INIT_PASSWORD: ${STEPCA_PASSWORD:?STEPCA_PASSWORD is required}
-    volumes:
-      - stepca:/home/step
-    networks:
-      model-surge:
-        aliases:
-          - ca.modelsurge.com
-
   traefik:
     image: traefik:v3
     container_name: model-surge-edge-traefik
     restart: unless-stopped
-    depends_on:
-      - step-ca
     ports:
       - "80:80"
       - "443:443"
-    environment:
-      # 让内嵌 ACME 客户端信任私有 CA；该卷由 step-ca 首次初始化生成。
-      LEGO_CA_CERTIFICATES: /stepca/certs/root_ca.crt
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik.yml:/etc/traefik/traefik.yml:ro
       - ./dynamic:/etc/traefik/dynamic:ro
       - acme:/acme
       - logs:/var/log/traefik
-      - stepca:/stepca:ro
     networks:
-      model-surge:
-        # TLS-ALPN-01 校验时 step-ca 按这些域名连回本容器 443。
-        aliases:
-          - proxy.modelsurge.com
-          - upstream.modelsurge.com
-          - relay.modelsurge.com
+      - model-surge
 
 volumes:
-  stepca:
-    name: model-surge-edge-stepca
   acme:
     name: model-surge-edge-traefik-acme
   logs:
