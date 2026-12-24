@@ -30,9 +30,10 @@ import (
 	"github.com/aceaura/model-surge-upstream/backend/usage"
 )
 
-// bodyLimit 是转发请求的体上限。聊天请求体（含长上下文）远小于此；
-// 限制只为挡住误传的大文件，不为裁剪正常流量。
-const bodyLimit = 32 << 20
+// bodyLimit 是转发请求的体上限。多模态截图类 agent 会话的 PNG base64 会在
+// token 水位远未触发客户端自动压缩前就把 HTTP 体撑到几十 MiB，放宽到 128 MiB；
+// 超限必须显式拒绝（413），绝不静默截断成半截 JSON 伪装成语法错误。
+const bodyLimit = 128 << 20
 
 const (
 	maxRemoteImageBytes = 4 << 20
@@ -325,17 +326,51 @@ func (h *Handler) downloadRemoteImage(ctx context.Context, rawURL string) ([]byt
 	}
 }
 
+// readBodyLimited 按 bodyLimit 完整读取请求体。不能用裸 io.LimitReader：
+// 它读满上限后主动返回 EOF，使 io.ReadAll 以 err==nil 返回前半截残片，
+// 把「体超限」伪装成后续 json.Unmarshal 的 invalid_json 且不留下任何日志。
+// http.MaxBytesReader 在超限时返回 *http.MaxBytesError，并通知 http server
+// 本次响应后关闭连接（避免客户端继续写入未读字节触发 TCP RST 吞掉 413 响应）。
+func readBodyLimited(w http.ResponseWriter, r *http.Request, fam family) ([]byte, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
+	if err == nil {
+		return raw, true
+	}
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf(
+			"← reject %s %s: request body exceeds %d MiB limit (content_length=%d)",
+			r.Method, r.URL.Path, bodyLimit>>20, r.ContentLength))
+		writeFamilyError(w, fam, apperr.New(apperr.RequestTooLarge,
+			fmt.Sprintf("request body exceeds the %d MiB limit", bodyLimit>>20)))
+		return nil, false
+	}
+	ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf(
+		"← reject %s %s: read request body failed (content_length=%d, err=%v)",
+		r.Method, r.URL.Path, r.ContentLength, err))
+	writeFamilyError(w, fam, apperr.New(apperr.InvalidRequest, "read request body failed"))
+	return nil, false
+}
+
+// rejectInvalidJSON 在完整读取的请求体语法不合法时记 warn 日志并返回 400。
+// 日志带底层解析错误与字节数供服务端定位；回给客户端的 message 仍为通用文案。
+func rejectInvalidJSON(w http.ResponseWriter, r *http.Request, fam family, rawLen int, err error) {
+	ringlog.Push(ringlog.LevelWarn, "proxy", fmt.Sprintf(
+		"← reject %s %s: invalid JSON body (bytes=%d, err=%v)",
+		r.Method, r.URL.Path, rawLen, err))
+	writeFamilyError(w, fam, apperr.New(apperr.InvalidJSON, "request body is not valid json"))
+}
+
 // forwardWithBodyModel 处理 anthropic/openai 两族：模型别名在请求体的
 // model 字段里。解析 → 校验协议 → 改写 model → 合并参数 → 透传。
 func (h *Handler) forwardWithBodyModel(w http.ResponseWriter, r *http.Request, fam family, suffix, wantProtocol string) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit))
-	if err != nil {
-		writeFamilyError(w, fam, apperr.New(apperr.InvalidRequest, "read request body failed"))
+	raw, ok := readBodyLimited(w, r, fam)
+	if !ok {
 		return
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		writeFamilyError(w, fam, apperr.New(apperr.InvalidJSON, "request body is not valid json"))
+		rejectInvalidJSON(w, r, fam, len(raw), err)
 		return
 	}
 	var alias string
@@ -366,7 +401,7 @@ func (h *Handler) forwardWithBodyModel(w http.ResponseWriter, r *http.Request, f
 		err = json.NewDecoder(bytes.NewReader(raw)).Decode(&obj)
 	}
 	if err != nil {
-		writeFamilyError(w, fam, apperr.New(apperr.InvalidJSON, "request body is not valid json"))
+		rejectInvalidJSON(w, r, fam, len(raw), err)
 		return
 	}
 	obj["model"] = target.NativeModel
@@ -437,15 +472,14 @@ func (h *Handler) forwardGemini(w http.ResponseWriter, r *http.Request, suffix s
 		return
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit))
-	if err != nil {
-		writeFamilyError(w, familyGemini, apperr.New(apperr.InvalidRequest, "read request body failed"))
+	raw, ok := readBodyLimited(w, r, familyGemini)
+	if !ok {
 		return
 	}
 	var obj map[string]any
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &obj); err != nil {
-			writeFamilyError(w, familyGemini, apperr.New(apperr.InvalidJSON, "request body is not valid json"))
+			rejectInvalidJSON(w, r, familyGemini, len(raw), err)
 			return
 		}
 	} else {

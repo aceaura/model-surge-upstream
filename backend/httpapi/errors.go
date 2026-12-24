@@ -31,6 +31,7 @@ var statusByCode = map[apperr.Code]int{
 	apperr.InvalidProtocol:     http.StatusBadRequest,
 	apperr.InvalidJSON:         http.StatusBadRequest,
 	apperr.InvalidRequest:      http.StatusBadRequest,
+	apperr.RequestTooLarge:     http.StatusRequestEntityTooLarge,
 	apperr.QuotaUnavailable:    http.StatusBadGateway,
 	apperr.UpstreamUnavailable: http.StatusBadGateway,
 	apperr.UpstreamTimeout:     http.StatusGatewayTimeout,

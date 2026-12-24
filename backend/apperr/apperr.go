@@ -18,6 +18,7 @@ const (
 	InvalidProtocol   Code = "invalid_protocol"
 	InvalidJSON       Code = "invalid_json"
 	InvalidRequest    Code = "invalid_request"
+	RequestTooLarge   Code = "request_too_large"
 	QuotaUnavailable  Code = "quota_unavailable"
 	// UpstreamUnavailable 表示调用上游自身接口（如模型列举）失败。
 	UpstreamUnavailable Code = "upstream_unavailable"
