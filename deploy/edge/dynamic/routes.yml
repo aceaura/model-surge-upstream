@@ -12,6 +12,12 @@ http:
       service: upstream
       tls:
         certResolver: letsencrypt
+    edge:
+      rule: Host(`edge.vr-cat.com`) && PathPrefix(`/v1`)
+      entryPoints: [websecure]
+      service: upstream-api
+      tls:
+        certResolver: letsencrypt
     relay:
       rule: Host(`relay.modelsurge.com`)
       entryPoints: [websecure]
@@ -27,6 +33,10 @@ http:
       loadBalancer:
         servers:
           - url: http://model-surge-upstream-backend:12344
+    upstream-api:
+      loadBalancer:
+        servers:
+          - url: http://model-surge-upstream-backend:12345
     relay:
       loadBalancer:
         servers:
