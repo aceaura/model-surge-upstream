@@ -45,6 +45,15 @@ const (
 	defaultTTL        = time.Hour
 )
 
+// EffectiveClientVersion 返回账号要伪装的 codex 客户端版本:凭据里随登录态
+// 导入的值优先,留空回落内置默认 ClientVersion。
+func EffectiveClientVersion(v string) string {
+	if v = strings.TrimSpace(v); v != "" {
+		return v
+	}
+	return ClientVersion
+}
+
 // ErrNeedsReauth 是终态授权失败:refresh_token 过期/被复用/被吊销,
 // 续期无意义,需用户重新粘贴登录态。
 var ErrNeedsReauth = errors.New("oauth: refresh token rejected, re-authorization required")
@@ -240,7 +249,7 @@ func (m *Manager) refresh(ctx context.Context, acc account.Account, f *flight) (
 	req.Header.Set("Accept", "application/json")
 	// 授权侧身份头与 codex-rs default_client.rs 一致:只带 originator 与 UA。
 	req.Header.Set("originator", Originator)
-	req.Header.Set("User-Agent", Originator+"/"+ClientVersion)
+	req.Header.Set("User-Agent", Originator+"/"+EffectiveClientVersion(acc.Credential.ClientVersion))
 
 	resp, err := client.Do(req)
 	if err != nil {

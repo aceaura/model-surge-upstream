@@ -40,6 +40,23 @@ String codexAuthPath() {
   throw const FormatException('auth.json 里没有订阅登录态(可能是 API Key 登录,请先在 Codex App 登录 ChatGPT)');
 }
 
+/// Codex App 的模型清单缓存(~/.codex/models_cache.json),client_version 是
+/// Codex App 当前协商用的客户端版本;上游按它下发模型队列。
+String codexModelsCachePath() {
+  final home = debugCodexHomeOverride ?? userHomeDir();
+  return '$home${platform.pathSeparator}.codex${platform.pathSeparator}models_cache.json';
+}
+
+/// 取 models_cache.json 顶层 client_version;缺失或格式不对返回空串。
+String parseCodexClientVersion(String text) {
+  final decoded = jsonDecode(text);
+  final v = decoded is Map ? decoded['client_version'] : null;
+  return v is String && codexClientVersionPattern.hasMatch(v) ? v : '';
+}
+
+/// 与后端校验一致:纯数字点分(如 0.180.0)。
+final codexClientVersionPattern = RegExp(r'^[0-9]{1,4}(\.[0-9]{1,6}){1,3}$');
+
 /// 测试覆写:指向临时用户目录,避免碰真实用户目录。
 @visibleForTesting
 String? debugCodexHomeOverride;
@@ -300,6 +317,10 @@ class _AccountFormState extends State<AccountForm> {
   late final TextEditingController _accountId = TextEditingController(
     text: _editing?.accountId ?? widget.copyFrom?.accountId ?? '',
   );
+  // 伪装的 codex 客户端版本:随登录态从 Codex App 导入,也可手改;空=后端默认。
+  late final TextEditingController _clientVersion = TextEditingController(
+    text: _editing?.clientVersion ?? widget.copyFrom?.clientVersion ?? '',
+  );
   // kimi 网页会话 token(api_key 形态的可选附加凭据):会员月总额度只在
   // 网页网关可查,API key 拿不到;永不下发明文,编辑态留空表示保留。
   late final TextEditingController _webRefreshToken = TextEditingController();
@@ -470,6 +491,7 @@ class _AccountFormState extends State<AccountForm> {
     _apiKey.dispose();
     _refreshToken.dispose();
     _accountId.dispose();
+    _clientVersion.dispose();
     _webRefreshToken.dispose();
     _bailianAkId.dispose();
     _bailianAkSecret.dispose();
@@ -631,11 +653,17 @@ class _AccountFormState extends State<AccountForm> {
     }
     if (!_isOAuth) return null;
     final rt = _refreshToken.text.trim();
-    if (_isEdit && rt.isEmpty) return null;
+    final version = _clientVersion.text.trim();
+    // 编辑态 refresh_token 留空=保留原登录态;客户端版本没改就不提交凭据。
+    if (_isEdit && rt.isEmpty && version == (_editing?.clientVersion ?? '')) {
+      return null;
+    }
     return {
       'kind': 'oauth_refresh',
       'refresh_token': rt,
       'account_id': _accountId.text.trim(),
+      // 空串也要提交:编辑时清空版本=回落后端默认。
+      if (version.isNotEmpty || _isEdit) 'client_version': version,
     };
   }
 
@@ -1612,6 +1640,13 @@ class _AccountFormState extends State<AccountForm> {
           name: 'Account ID',
           desc: '登录态里的 ChatGPT account_id',
         ),
+        _checkItem(
+          done: _clientVersion.text.trim().isNotEmpty,
+          name: '客户端版本',
+          desc: '上游按它下发模型,拿不到新模型时重新导入',
+          value: _clientVersion.text.trim(),
+          pendingLabel: '内置默认',
+        ),
       ],
       buttons: [
         if (!kIsWeb)
@@ -1619,8 +1654,7 @@ class _AccountFormState extends State<AccountForm> {
             key: const ValueKey('oauth-autofill-codex'),
             icon: const Icon(Icons.bolt_outlined, size: 18),
             label: const Text('从 Codex App 导入'),
-            onPressed: () =>
-                _fillFrom('Codex App', codexAuthPath(), parseCodexAuth),
+            onPressed: _importCodexApp,
           ),
       ],
       detailsToggleKey: const ValueKey('oauth-details-toggle'),
@@ -1677,6 +1711,26 @@ class _AccountFormState extends State<AccountForm> {
           onChanged: (_) => setState(() {}),
         ),
       ),
+      const SizedBox(height: 20),
+      LabeledField(
+        label: '客户端版本',
+        hint: '导入时取 Codex App 的 client_version;留空用内置默认,上游按它决定可用模型',
+        child: TextFormField(
+          key: const ValueKey('account-client-version'),
+          controller: _clientVersion,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: '如 0.180.0',
+          ),
+          validator: (v) {
+            final t = v?.trim() ?? '';
+            return t.isEmpty || codexClientVersionPattern.hasMatch(t)
+                ? null
+                : '格式应为数字点分,如 0.180.0';
+          },
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
     ];
   }
 
@@ -1715,9 +1769,32 @@ class _AccountFormState extends State<AccountForm> {
     );
   }
 
-  /// 从指定来源读登录态填入 refresh_token 与 account_id;缺失/格式错误
-  /// 只报该来源。本地几 KB 小文件,同步读避免异步缝隙里表单已销毁。
-  void _fillFrom(
+  /// 从 Codex App 导入:auth.json 给登录态,models_cache.json 给客户端版本。
+  /// 版本读不到不阻断导入,保留原值(空则后端默认)。
+  void _importCodexApp() {
+    if (!_fillFrom('Codex App', codexAuthPath(), parseCodexAuth)) return;
+    String version;
+    try {
+      version = parseCodexClientVersion(
+        platform.readFileAsStringSync(codexModelsCachePath()),
+      );
+    } on platform.FileSystemException {
+      version = '';
+    } on FormatException {
+      version = '';
+    }
+    if (version.isNotEmpty) setState(() => _clientVersion.text = version);
+    TopToast.show(
+      context,
+      version.isEmpty
+          ? '已填入 Codex App 的登录态'
+          : '已填入 Codex App 的登录态与客户端版本 $version',
+    );
+  }
+
+  /// 从指定来源读登录态填入 refresh_token 与 account_id,成功返回 true
+  /// (成功提示由调用方合并版本信息后统一给);缺失/格式错误只报该来源。本地几 KB 小文件,同步读避免异步缝隙里表单已销毁。
+  bool _fillFrom(
     String label,
     String path,
     (String, String) Function(String) parse,
@@ -1729,12 +1806,13 @@ class _AccountFormState extends State<AccountForm> {
         _accountId.text = id;
         _importedCodexRefreshToken = path == codexAuthPath() ? rt : null;
       });
-      TopToast.show(context, '已填入 $label 的登录态');
+      return true;
     } on platform.FileSystemException {
       TopToast.show(context, '未找到 $label 的登录态($path)', error: true);
     } on FormatException catch (e) {
       TopToast.show(context, '$label: ${e.message}', error: true);
     }
+    return false;
   }
 
   // ── 额度查询区(收进可折叠分栏):查询走供应商 Go 内置实现,这里配

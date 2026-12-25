@@ -420,3 +420,24 @@ func TestConcurrentLists(t *testing.T) {
 		<-done
 	}
 }
+
+// TestCodexModelsURLUsesAccountClientVersion 账号凭据里导入的 client_version
+// 优先于内置默认值,新版本才拿得到新模型。
+func TestCodexModelsURLUsesAccountClientVersion(t *testing.T) {
+	var gotURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL.String()
+		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"low"}]}]}`))
+	}))
+	defer srv.Close()
+
+	acc := acct("cx-1", "openai.global.subscribe.codex", srv.URL)
+	acc.Credential.ClientVersion = "0.180.0"
+	l := New(fakeAccounts{"cx-1": acc}, time.Minute)
+	if _, err := l.List(context.Background(), "cx-1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotURL != "/models?client_version=0.180.0" {
+		t.Errorf("url = %q, want account client_version", gotURL)
+	}
+}

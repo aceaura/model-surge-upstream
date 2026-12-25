@@ -151,6 +151,9 @@ func (r *Repo) Update(ctx context.Context, in Input) (Account, error) {
 	} else if in.ProviderID == existing.ProviderID &&
 		in.Credential.Kind == provider.CredKiroRefresh && existing.Credential.Kind == provider.CredKiroRefresh {
 		in.Credential = mergeKiroCredential(in.Credential, existing.Credential)
+	} else if in.ProviderID == existing.ProviderID &&
+		in.Credential.Kind == provider.CredOAuthRefresh && existing.Credential.Kind == provider.CredOAuthRefresh {
+		in.Credential = mergeOAuthCredential(in.Credential, existing.Credential)
 	}
 	if in.QuotaSettings == nil {
 		in.QuotaSettings = existing.QuotaSettings
@@ -264,6 +267,20 @@ func mergeAPIKeyCredential(in, existing credential.Credential) credential.Creden
 // 调用方须先清除客户端提交的认证时间。
 func MergeAPIKeyCredential(in, existing credential.Credential) credential.Credential {
 	return mergeAPIKeyCredential(in, existing)
+}
+
+// oauth_refresh 编辑:refresh_token 留空=只改客户端版本等附属字段,保留
+// 原登录态与续期产物;换了 refresh_token 则整体替换,续期产物清空重取。
+func mergeOAuthCredential(in, existing credential.Credential) credential.Credential {
+	if strings.TrimSpace(in.RefreshToken) == "" {
+		in.RefreshToken = existing.RefreshToken
+		in.AccessToken = existing.AccessToken
+		in.Expiry = existing.Expiry
+	}
+	if strings.TrimSpace(in.AccountID) == "" {
+		in.AccountID = existing.AccountID
+	}
+	return in
 }
 
 func mergeKiroCredential(in, existing credential.Credential) credential.Credential {

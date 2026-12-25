@@ -150,6 +150,7 @@ class Account {
     this.credentialKind = 'api_key',
     this.maskedRefreshToken = '',
     this.accountId = '',
+    this.clientVersion = '',
     this.needsReauth = false,
     this.maskedWebRefreshToken = '',
     this.profileArn = '',
@@ -185,6 +186,9 @@ class Account {
 
   /// oauth_refresh 形态:账号标识(auth.json 的 tokens.account_id),明文。
   final String accountId;
+
+  /// oauth_refresh 形态:伪装的 codex 客户端版本,随登录态导入;空=后端默认。
+  final String clientVersion;
 
   /// oauth_refresh 形态:登录态终态失效,需重新粘贴凭据。
   final bool needsReauth;
@@ -233,6 +237,7 @@ class Account {
       credentialKind: credential['kind'] as String? ?? 'api_key',
       maskedRefreshToken: credential['refresh_token'] as String? ?? '',
       accountId: credential['account_id'] as String? ?? '',
+      clientVersion: credential['client_version'] as String? ?? '',
       needsReauth: json['needs_reauth'] as bool? ?? false,
       maskedWebRefreshToken: credential['web_refresh_token'] as String? ?? '',
       profileArn: credential['profile_arn'] as String? ?? '',
@@ -265,6 +270,7 @@ class Account {
       'api_key': maskedApiKey,
       'refresh_token': maskedRefreshToken,
       'account_id': accountId,
+      'client_version': clientVersion,
       'web_refresh_token': maskedWebRefreshToken,
       'profile_arn': profileArn,
       'region': region,

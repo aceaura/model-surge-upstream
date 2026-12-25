@@ -254,7 +254,7 @@ func (r *Resolver) authHeaders(ctx context.Context, spec provider.Spec, acc acco
 		}
 		out = kiro.HeadersFor(token, acc.Credential.ProfileARN, acc.Name)
 	} else {
-		out = codex.Headers(token, acc.Credential.AccountID)
+		out = codex.Headers(token, acc.Credential.AccountID, acc.Credential.ClientVersion)
 	}
 	// 账号自定义头后写,允许运维者覆盖默认头(与静态形态同语义)。
 	for k, v := range acc.Headers {

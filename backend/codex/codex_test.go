@@ -190,7 +190,7 @@ func TestSessionID(t *testing.T) {
 }
 
 func TestHeaders(t *testing.T) {
-	h := Headers("at-123", "acc-456")
+	h := Headers("at-123", "acc-456", "")
 	want := map[string]string{
 		"Authorization":      "Bearer at-123",
 		"chatgpt-account-id": "acc-456",
@@ -212,5 +212,14 @@ func TestHeaders(t *testing.T) {
 		if h[k] == "" {
 			t.Errorf("header %q must be set: bare Go requests get a Cloudflare 403 challenge", k)
 		}
+	}
+}
+
+func TestHeadersClientVersion(t *testing.T) {
+	if h := Headers("at", "acc", "0.180.0"); h["version"] != "0.180.0" || h["User-Agent"] != "codex_cli_rs/0.180.0" {
+		t.Errorf("account version not applied: %v / %v", h["version"], h["User-Agent"])
+	}
+	if h := Headers("at", "acc", ""); h["version"] != "0.160.0" {
+		t.Errorf("blank version must fall back to default, got %q", h["version"])
 	}
 }

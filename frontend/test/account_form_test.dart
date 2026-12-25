@@ -2836,6 +2836,7 @@ void main() {
     expect(find.text('Codex 登录态'), findsOneWidget);
     expect(find.text('未配置'), findsOneWidget);
     expect(find.text('待导入'), findsNWidgets(2));
+    expect(find.text('内置默认'), findsOneWidget, reason: '客户端版本可选,未导入走默认');
     expect(find.text('从 codex CLI 导入'), findsNothing);
     expect(find.text('从 Codex App 导入'), findsOneWidget);
     expect(find.text('凭据详情(导入自动填充,一般无需修改)'), findsOneWidget);
@@ -3037,6 +3038,108 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  void writeCodexModelsCache(String Function(String) at, String content) =>
+      File(
+        at('.codex${Platform.pathSeparator}models_cache.json'),
+      ).writeAsStringSync(content);
+
+  testWidgets('Codex import also fills client version from models cache', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-v","account_id":"acc-v"}}',
+    );
+    writeCodexModelsCache(
+      at,
+      '{"client_version":"0.180.0","models":[{"slug":"gpt-6.3-astra"}]}',
+    );
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    expect(fieldText(tester, 'account-client-version'), '0.180.0');
+    expect(find.text('已填入 Codex App 的登录态与客户端版本 0.180.0'), findsOneWidget);
+    await drainToast(tester);
+    await tapSave(tester);
+
+    final cred =
+        (jsonDecode(captured.single) as Map<String, dynamic>)['credential']
+            as Map<String, dynamic>;
+    expect(cred['refresh_token'], 'rt-v');
+    expect(cred['client_version'], '0.180.0');
+    await drainToast(tester);
+  });
+
+  testWidgets('Codex import without models cache keeps login import working', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-nv","account_id":"acc-nv"}}',
+    );
+    await pumpForm(tester);
+    await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    expect(fieldText(tester, 'account-refresh-token'), 'rt-nv');
+    expect(fieldText(tester, 'account-client-version'), isEmpty);
+    expect(find.text('已填入 Codex App 的登录态'), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('editing only client version submits it and keeps login', (
+    tester,
+  ) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+    await tester.tap(find.byKey(const ValueKey('oauth-details-toggle')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('account-client-version')),
+      '0.180.0',
+    );
+    await tapSave(tester);
+
+    final cred =
+        (jsonDecode(captured.single) as Map<String, dynamic>)['credential']
+            as Map<String, dynamic>;
+    expect(cred['refresh_token'], isEmpty, reason: '留空=后端保留原登录态');
+    expect(cred['account_id'], 'acc-123');
+    expect(cred['client_version'], '0.180.0');
+  });
+
+  testWidgets('invalid client version blocks save', (tester) async {
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+    await tester.tap(find.byKey(const ValueKey('oauth-details-toggle')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('account-client-version')),
+      '0.180.0&x=1',
+    );
+    await tapSave(tester);
+
+    expect(captured, isEmpty);
+    expect(find.text('格式应为数字点分,如 0.180.0'), findsOneWidget);
+  });
 
   testWidgets('saving imported Codex login deletes local auth.json', (
     tester,

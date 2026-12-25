@@ -350,3 +350,21 @@ func TestEncodeRoundTrip(t *testing.T) {
 		t.Errorf("round trip changed the credential: %+v vs %+v", back, c)
 	}
 }
+
+func TestOAuthClientVersionValidation(t *testing.T) {
+	base := `{"kind":"oauth_refresh","refresh_token":"rt-abcdefghijkl","account_id":"acc-1"`
+	for _, ok := range []string{``, `,"client_version":"0.180.0"`, `,"client_version":"26.1218"`} {
+		c, err := Decode([]byte(base + ok + `}`))
+		if err != nil {
+			t.Fatalf("%s: unexpected error %v", ok, err)
+		}
+		if c.Redact().ClientVersion != c.ClientVersion {
+			t.Fatalf("%s: client_version must be returned in redacted view", ok)
+		}
+	}
+	for _, bad := range []string{`"0.180.0&x=1"`, `"v0.180"`, `"0.180.0 "`, `"1"`} {
+		if _, err := Decode([]byte(base + `,"client_version":` + bad + `}`)); err == nil {
+			t.Fatalf("client_version %s must be rejected", bad)
+		}
+	}
+}

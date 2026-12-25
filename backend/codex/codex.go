@@ -7,6 +7,7 @@ package codex
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/aceaura/model-surge-upstream/backend/oauth"
@@ -31,13 +32,16 @@ var droppedFields = []string{
 // sec-fetch-*/priority 是过 Cloudflare 的硬条件:chatgpt.com 对 backend-api
 // 开了挑战,裸 Go 请求恒 403 挑战页,带这组浏览器头才放行(sub2api
 // buildCodexCommonHeaders 同款,2026-10-03 额度脚本实测验证)。
-func Headers(accessToken, accountID string) map[string]string {
+//
+// clientVersion 取账号凭据里导入的值,留空回落 oauth.ClientVersion。
+func Headers(accessToken, accountID, clientVersion string) map[string]string {
+	version := oauth.EffectiveClientVersion(clientVersion)
 	return map[string]string{
 		"Authorization":      "Bearer " + accessToken,
 		"chatgpt-account-id": accountID,
 		"originator":         oauth.Originator,
-		"version":            oauth.ClientVersion,
-		"User-Agent":         oauth.Originator + "/" + oauth.ClientVersion,
+		"version":            version,
+		"User-Agent":         oauth.Originator + "/" + version,
 		"OpenAI-Beta":        "responses=experimental",
 		"Accept":             "text/event-stream",
 		"oai-language":       "zh-CN",
@@ -163,8 +167,10 @@ func MapSuffix(suffix string) string {
 // ModelsURL 返回模型清单端点地址。client_version 查询参数是硬条件:
 // 缺了上游恒 400(sub2api buildCodexModelsManifestURL 同款协商语义)。
 // 响应按模型携带 supported_reasoning_levels,是推理档动态适配的数据源。
-func ModelsURL(baseURL string) string {
-	return strings.TrimRight(baseURL, "/") + "/models?client_version=" + oauth.ClientVersion
+// clientVersion 同 Headers:账号导入值优先,留空回落默认。
+func ModelsURL(baseURL, clientVersion string) string {
+	return strings.TrimRight(baseURL, "/") + "/models?client_version=" +
+		url.QueryEscape(oauth.EffectiveClientVersion(clientVersion))
 }
 
 // SessionID 由账号与 prompt_cache_key 派生稳定 UUID:同账号同会话恒定,

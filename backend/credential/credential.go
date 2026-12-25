@@ -17,6 +17,10 @@ import (
 
 var SupportedKinds = []provider.CredentialKind{provider.CredAPIKey, provider.CredOAuthRefresh, provider.CredKiroRefresh}
 
+// clientVersionRe 限定 codex 客户端版本为纯数字点分形态:它会拼进 URL
+// 查询参数与请求头,不放行任意字符。
+var clientVersionRe = regexp.MustCompile(`^[0-9]{1,4}(?:\.[0-9]{1,6}){1,3}$`)
+
 var awsRegion = regexp.MustCompile(`^[a-z]{2}(?:-[a-z]+)+-[0-9]+$`)
 
 type Credential struct {
@@ -29,6 +33,10 @@ type Credential struct {
 	AccessToken  string    `json:"access_token,omitempty"`
 	Expiry       time.Time `json:"expiry,omitzero"`
 	AccountID    string    `json:"account_id,omitempty"`
+	// ClientVersion 是 oauth_refresh 账号伪装的 codex 客户端版本(随登录态
+	// 一起导入,取 Codex App 模型缓存里的 client_version)。上游按它路由
+	// 模型队列,过旧拿不到新模型;留空用内置默认值。不是秘密,明文下发。
+	ClientVersion string `json:"client_version,omitempty"`
 	// WebRefreshToken 是网页会话刷新令牌(kimi 会员月总额度只在网页
 	// 网关可查,API key 拿不到),api_key 形态账号的可选附加项;配额
 	// 查询链用它换短效 access_token,令牌本体不落库轮换(上游无硬轮换)。
@@ -98,6 +106,9 @@ func (c Credential) Validate() error {
 		if strings.TrimSpace(c.AccountID) == "" {
 			return fmt.Errorf("credential account_id is required for kind %q", provider.CredOAuthRefresh)
 		}
+		if c.ClientVersion != "" && !clientVersionRe.MatchString(c.ClientVersion) {
+			return fmt.Errorf("invalid client_version %q, want dotted digits like 0.180.0", c.ClientVersion)
+		}
 		return nil
 	case provider.CredKiroRefresh:
 		if strings.TrimSpace(c.RefreshToken) == "" {
@@ -161,6 +172,7 @@ func (c Credential) Redact() Redacted {
 		APIKey:                 Mask(c.APIKey),
 		RefreshToken:           refresh,
 		AccountID:              c.AccountID,
+		ClientVersion:          c.ClientVersion,
 		WebRefreshToken:        Mask(c.WebRefreshToken),
 		ConsoleAccessToken:     maskConsoleToken(c.ConsoleAccessToken),
 		BailianAccessKeyID:     maskConsoleToken(c.BailianAccessKeyID),
@@ -188,6 +200,7 @@ type Redacted struct {
 	APIKey                 string                  `json:"api_key,omitempty"`
 	RefreshToken           string                  `json:"refresh_token,omitempty"`
 	AccountID              string                  `json:"account_id,omitempty"`
+	ClientVersion          string                  `json:"client_version,omitempty"`
 	WebRefreshToken        string                  `json:"web_refresh_token,omitempty"`
 	ConsoleAccessToken     string                  `json:"console_access_token,omitempty"`
 	BailianAccessKeyID     string                  `json:"bailian_access_key_id,omitempty"`

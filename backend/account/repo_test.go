@@ -755,3 +755,24 @@ func TestDeleteInvalidatesCache(t *testing.T) {
 		t.Error("delete should invalidate the cache entry")
 	}
 }
+
+// TestMergeOAuthCredential 编辑 codex 账号只改客户端版本时保留登录态与续期产物;
+// 换了 refresh_token 则整体替换。
+func TestMergeOAuthCredential(t *testing.T) {
+	expiry := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	existing := credential.Credential{
+		Kind: provider.CredOAuthRefresh, RefreshToken: "rt-old", AccessToken: "at-old",
+		Expiry: expiry, AccountID: "acc-1", ClientVersion: "0.160.0",
+	}
+	got := mergeOAuthCredential(credential.Credential{Kind: provider.CredOAuthRefresh, ClientVersion: "0.180.0"}, existing)
+	if got.RefreshToken != "rt-old" || got.AccessToken != "at-old" || !got.Expiry.Equal(expiry) || got.AccountID != "acc-1" {
+		t.Fatalf("blank refresh_token must keep login state, got %+v", got)
+	}
+	if got.ClientVersion != "0.180.0" {
+		t.Fatalf("client_version = %q, want 0.180.0", got.ClientVersion)
+	}
+	got = mergeOAuthCredential(credential.Credential{Kind: provider.CredOAuthRefresh, RefreshToken: "rt-new", AccountID: "acc-2"}, existing)
+	if got.RefreshToken != "rt-new" || got.AccessToken != "" || !got.Expiry.IsZero() || got.AccountID != "acc-2" {
+		t.Fatalf("new refresh_token must replace login state, got %+v", got)
+	}
+}

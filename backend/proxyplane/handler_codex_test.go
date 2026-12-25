@@ -71,7 +71,7 @@ func codexTarget(baseURL, token string) resolve.ResolvedTarget {
 	return resolve.ResolvedTarget{
 		ModelID: "my-codex", Account: "gpt-1", ProviderID: codex.ProviderID,
 		Protocol: "responses", BaseURL: baseURL, NativeModel: "gpt-5-codex",
-		Headers: codex.Headers(token, "acc-id-1"),
+		Headers: codex.Headers(token, "acc-id-1", ""),
 	}
 }
 

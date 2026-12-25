@@ -185,7 +185,7 @@ func (l *Lister) fetch(ctx context.Context, spec provider.Spec, acc account.Acco
 	url := strings.TrimRight(acc.EffectiveBaseURL(spec), "/") + spec.Models.Path
 	if spec.ID == codex.ProviderID {
 		// 订阅清单端点的 client_version 协商是硬条件,缺了恒 400。
-		url = codex.ModelsURL(acc.EffectiveBaseURL(spec))
+		url = codex.ModelsURL(acc.EffectiveBaseURL(spec), acc.Credential.ClientVersion)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
