@@ -294,6 +294,9 @@ class _AccountFormState extends State<AccountForm> {
   // oauth_refresh(订阅登录态)字段:refresh_token 永不下发明文,
   // 编辑态留空表示保留;account_id 是标识不是秘密,预填回显。
   late final TextEditingController _refreshToken = TextEditingController();
+  // 从 Codex App 导入的 refresh_token:保存成功后据此删除本机 auth.json,
+  // 让 msu 独占这份会话,Codex App 重新登录拿新会话,避免两边共用轮换链。
+  String? _importedCodexRefreshToken;
   late final TextEditingController _accountId = TextEditingController(
     text: _editing?.accountId ?? widget.copyFrom?.accountId ?? '',
   );
@@ -769,6 +772,7 @@ class _AccountFormState extends State<AccountForm> {
           // 账号已经保存成功，旧记录清理失败不能把这次保存改报为失败。
         }
       }
+      final releasedCodexLogin = _releaseImportedCodexLogin(credential);
       if (!mounted) return;
       _proxyId = proxyId;
       _loadedProxy = savedProxy;
@@ -778,6 +782,13 @@ class _AccountFormState extends State<AccountForm> {
       _proxyPassword.clear();
       _suppressDirty = false;
       _dirty = false;
+      if (releasedCodexLogin != null) {
+        TopToast.show(
+          context,
+          releasedCodexLogin.msg,
+          error: releasedCodexLogin.error,
+        );
+      }
       if (close) {
         widget.onDone(true);
       } else {
@@ -1589,7 +1600,7 @@ class _AccountFormState extends State<AccountForm> {
       configured: hasRefresh,
       configuredHint: '凭据已落库,msu 独立续期与查询额度,不依赖本机登录状态;换账号登录后重新导入整体替换。',
       unconfiguredHint:
-          '导入本机 Codex App 的 ChatGPT 订阅登录态后,msu 独立续期与查询额度,不再依赖本机登录状态。',
+          '导入本机 Codex App 的 ChatGPT 订阅登录态后,msu 独立续期与查询额度;保存后自动删除本机登录文件,Codex App 需重新登录以免两边共用会话。',
       items: [
         _checkItem(
           done: hasRefresh,
@@ -1669,6 +1680,41 @@ class _AccountFormState extends State<AccountForm> {
     ];
   }
 
+  /// 保存成功后释放本机 Codex 登录:提交的正是导入的 refresh_token 时,
+  /// 直接删除 ~/.codex/auth.json(不走 codex logout,logout 会在服务端
+  /// 吊销整个会话,连带 msu 刚落库的凭据一起失效)。文件已被 Codex App
+  /// 换成别的登录态则不动。返回要提示的文案,无需提示返回 null。
+  ({String msg, bool error})? _releaseImportedCodexLogin(
+    Map<String, dynamic>? credential,
+  ) {
+    final imported = _importedCodexRefreshToken;
+    if (imported == null ||
+        credential?['kind'] != 'oauth_refresh' ||
+        credential?['refresh_token'] != imported) {
+      return null;
+    }
+    _importedCodexRefreshToken = null;
+    final path = codexAuthPath();
+    final String current;
+    try {
+      (current, _) = parseCodexAuth(platform.readFileAsStringSync(path));
+    } on platform.FileSystemException {
+      return null; // 文件已不在,无需释放。
+    } on FormatException {
+      return null; // 已换成 API Key 等其他登录态,不动。
+    }
+    if (current != imported) return null; // Codex App 已换新会话,不动。
+    try {
+      platform.deleteFileSync(path);
+    } catch (e) {
+      return (msg: '未能删除本机 Codex 登录态($path):$e', error: true);
+    }
+    return (
+      msg: '已删除本机 Codex 登录态,msu 独占该会话;请在 Codex App 重新登录 ChatGPT',
+      error: false,
+    );
+  }
+
   /// 从指定来源读登录态填入 refresh_token 与 account_id;缺失/格式错误
   /// 只报该来源。本地几 KB 小文件,同步读避免异步缝隙里表单已销毁。
   void _fillFrom(
@@ -1681,6 +1727,7 @@ class _AccountFormState extends State<AccountForm> {
       setState(() {
         _refreshToken.text = rt;
         _accountId.text = id;
+        _importedCodexRefreshToken = path == codexAuthPath() ? rt : null;
       });
       TopToast.show(context, '已填入 $label 的登录态');
     } on platform.FileSystemException {

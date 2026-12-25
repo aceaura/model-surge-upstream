@@ -3031,6 +3031,101 @@ void main() {
     await drainToast(tester);
   });
 
+  Future<void> tapSave(WidgetTester tester) async {
+    await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('saving imported Codex login deletes local auth.json', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    final authFile = File(at('.codex${Platform.pathSeparator}auth.json'));
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-imported","account_id":"acc-imported"}}',
+    );
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    await drainToast(tester);
+    await tapSave(tester);
+
+    final cred =
+        (jsonDecode(captured.single) as Map<String, dynamic>)['credential']
+            as Map<String, dynamic>;
+    expect(cred['refresh_token'], 'rt-imported');
+    expect(authFile.existsSync(), isFalse, reason: '保存成功后删除本机登录态');
+    expect(find.textContaining('已删除本机 Codex 登录态'), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('keeps auth.json when Codex App switched session before save', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    final authFile = File(at('.codex${Platform.pathSeparator}auth.json'));
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-imported","account_id":"acc-imported"}}',
+    );
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    await drainToast(tester);
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-newer-session","account_id":"acc-imported"}}',
+    );
+    await tapSave(tester);
+
+    expect(captured, hasLength(1));
+    expect(authFile.existsSync(), isTrue, reason: '文件已是别的会话,不能删');
+    expect(find.textContaining('已删除本机 Codex 登录态'), findsNothing);
+    await drainToast(tester);
+  });
+
+  testWidgets('keeps auth.json when refresh token was pasted manually', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    final authFile = File(at('.codex${Platform.pathSeparator}auth.json'));
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-local","account_id":"acc-local"}}',
+    );
+    final captured = <String>[];
+    await pumpForm(
+      tester,
+      editing: accountOAuth,
+      client: recordingClient(captured),
+    );
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    await drainToast(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('account-refresh-token')),
+      'rt-pasted',
+    );
+    await tapSave(tester);
+
+    expect(captured, hasLength(1));
+    expect(authFile.existsSync(), isTrue, reason: '提交的不是导入的 token,不动本机');
+    await drainToast(tester);
+  });
+
   testWidgets('api-key-only auth.json reports no subscription auth', (
     tester,
   ) async {

@@ -23,6 +23,8 @@ String readFileAsStringSync(String path) => _unsupported();
 
 bool fileExistsSync(String path) => _unsupported();
 
+void deleteFileSync(String path) => _unsupported();
+
 bool directoryExistsSync(String path) => _unsupported();
 
 Iterable<List<int>> readKimiDesktopBlobs(String path) => _unsupported();

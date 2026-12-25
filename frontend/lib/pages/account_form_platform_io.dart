@@ -22,6 +22,8 @@ String readFileAsStringSync(String path) => File(path).readAsStringSync();
 
 bool fileExistsSync(String path) => File(path).existsSync();
 
+void deleteFileSync(String path) => File(path).deleteSync();
+
 bool directoryExistsSync(String path) => Directory(path).existsSync();
 
 Iterable<List<int>> readKimiDesktopBlobs(String path) => Directory(path)
