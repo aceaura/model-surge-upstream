@@ -121,28 +121,31 @@ Future<List<Map<String, dynamic>>> pumpTogglePage(
 
 void main() {
   for (final status in ['ready', 'test_failed']) {
-    testWidgets('账号行展示 $status 出口摘要与状态色', (tester) async {
-      await pumpPage(tester, const {}, account: {
-        'name': 'ds-1',
-        'provider_id': 'deepseek.global.api.standard',
-        'credential': {'api_key': 'sk-***'},
-        'base_url': 'https://api.deepseek.com',
-        'headers': <String, dynamic>{},
-        'enabled': true,
-        'proxy_id': 'px_1',
-        'egress': {
-          'name': '办公线',
-          'kind': 'fixed',
-          'summary': 'http 127.0.0.1:17890',
-          'status': status,
-        },
-      });
+    for (final scheme in ['http', 'socks5']) {
+      testWidgets('账号行 $scheme 出口标签只显示协议名与 $status 状态色', (tester) async {
+        await pumpPage(tester, const {}, account: {
+          'name': 'ds-1',
+          'provider_id': 'deepseek.global.api.standard',
+          'credential': {'api_key': 'sk-***'},
+          'base_url': 'https://api.deepseek.com',
+          'headers': <String, dynamic>{},
+          'enabled': true,
+          'proxy_id': 'px_1',
+          'egress': {
+            'name': '办公线',
+            'kind': 'fixed',
+            'summary': '$scheme 127.0.0.1:17890',
+            'status': status,
+          },
+        });
 
-      final tag = tester.widget<Text>(find.text('http 127.0.0.1:17890'));
-      expect(tag.style?.color,
-          status == 'ready' ? tester.element(find.byType(AccountsPage)).tokens.primary : tester.element(find.byType(AccountsPage)).tokens.danger);
-      expect(tag.overflow, TextOverflow.ellipsis);
-    });
+        final tag = tester.widget<Text>(find.text(scheme));
+        expect(tag.style?.color,
+            status == 'ready' ? tester.element(find.byType(AccountsPage)).tokens.primary : tester.element(find.byType(AccountsPage)).tokens.danger);
+        expect(tag.overflow, TextOverflow.ellipsis);
+        expect(find.textContaining('127.0.0.1:17890'), findsNothing);
+      });
+    }
   }
 
   testWidgets('窄卡片额度与操作换行且无 overflow', (tester) async {
@@ -223,7 +226,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('http 127.0.0.1:17890'), findsOneWidget);
+    expect(find.text('http'), findsOneWidget);
     expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
   });
 

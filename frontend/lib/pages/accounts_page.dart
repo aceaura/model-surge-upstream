@@ -496,7 +496,7 @@ class _AccountsPageState extends State<AccountsPage> {
                     borderRadius: BorderRadius.circular(5),
                   ),
                   child: Text(
-                    a.egress!.summary,
+                    a.egress!.summary.split(' ').first,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
