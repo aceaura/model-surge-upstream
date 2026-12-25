@@ -548,6 +548,7 @@ void main() {
       await selectCascade(tester, vendor: 'Kiro', billing: '订阅', region: '全球');
       expect(find.byKey(const ValueKey('account-api-key')), findsNothing);
       expect(find.byKey(const ValueKey('account-account-id')), findsNothing);
+      expect(find.byKey(const ValueKey('oauth-autofill-codex')), findsNothing);
       expect(find.byKey(const ValueKey('oauth-autofill-cli')), findsNothing);
       expect(find.byKey(const ValueKey('oauth-autofill-app')), findsNothing);
       expect(fieldText(tester, 'account-auth-region'), 'us-east-1');
@@ -2835,7 +2836,7 @@ void main() {
     expect(find.text('Codex 登录态'), findsOneWidget);
     expect(find.text('未配置'), findsOneWidget);
     expect(find.text('待导入'), findsNWidgets(2));
-    expect(find.text('从 codex CLI 导入'), findsOneWidget);
+    expect(find.text('从 codex CLI 导入'), findsNothing);
     expect(find.text('从 Codex App 导入'), findsOneWidget);
     expect(find.text('凭据详情(导入自动填充,一般无需修改)'), findsOneWidget);
   });
@@ -2936,7 +2937,7 @@ void main() {
     );
   });
 
-  // ── 本机登录态获取:codex CLI 与 Codex App 两个独立入口 ──
+  // ── 本机登录态获取:只从 Codex App 本机文件 (~/.codex/auth.json) 导入 ──
 
   /// 建一个临时用户目录并覆写探测根,返回可写相对路径的辅助函数。
   String Function(String) useTempHome() {
@@ -2959,127 +2960,116 @@ void main() {
     await tester.pump();
   }
 
-  void writeCliAuth(String Function(String) at, String content) => File(
+  void writeCodexAuth(String Function(String) at, String content) => File(
     at('.codex${Platform.pathSeparator}auth.json'),
   ).writeAsStringSync(content);
 
-  void writeAppAuth(String Function(String) at, String content) => File(
+  void writeCcSwitchVault(String Function(String) at, String content) => File(
     at('.cc-switch${Platform.pathSeparator}codex_oauth_auth.json'),
   ).writeAsStringSync(content);
 
-  testWidgets('cli button fills both fields from codex CLI auth.json', (
+  testWidgets('only one Codex import button is shown for OAuth provider', (
     tester,
   ) async {
-    final at = useTempHome();
-    writeCliAuth(
-      at,
-      '{"tokens":{"refresh_token":"rt-from-file","account_id":"acc-from-file"}}',
-    );
     await pumpForm(tester);
     await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
 
-    await tapAutofill(tester, 'oauth-autofill-cli');
-
-    expect(fieldText(tester, 'account-refresh-token'), 'rt-from-file');
-    expect(fieldText(tester, 'account-account-id'), 'acc-from-file');
-    expect(find.text('已填入 codex CLI 的登录态'), findsOneWidget);
-    await drainToast(tester);
+    expect(find.byKey(const ValueKey('oauth-autofill-codex')), findsOneWidget);
+    expect(find.text('从 Codex App 导入'), findsOneWidget);
+    expect(find.byKey(const ValueKey('oauth-autofill-cli')), findsNothing);
+    expect(find.byKey(const ValueKey('oauth-autofill-app')), findsNothing);
+    expect(find.text('从 codex CLI 导入'), findsNothing);
   });
 
-  testWidgets('cli button reports api-key login as no subscription auth', (
+  testWidgets('Codex App button fills both fields from ~/.codex/auth.json', (
     tester,
   ) async {
     final at = useTempHome();
-    // 你本机的真实形态:CLI 被 CC Switch 接管成 API Key 登录
-    writeCliAuth(at, '{"OPENAI_API_KEY":"sk-x"}');
-    await pumpForm(tester);
-    await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
-
-    await tapAutofill(tester, 'oauth-autofill-cli');
-
-    expect(fieldText(tester, 'account-refresh-token'), isEmpty);
-    expect(find.textContaining('codex CLI: '), findsOneWidget);
-    expect(find.textContaining('API Key 登录'), findsOneWidget);
-    await drainToast(tester);
-  });
-
-  testWidgets('app button fills from Codex App vault (CC Switch store)', (
-    tester,
-  ) async {
-    final at = useTempHome();
-    writeAppAuth(
+    writeCodexAuth(
       at,
-      '{"default_account_id":"internal-1",'
-      '"accounts":{"internal-1":{'
-      '"account_id":"internal-1",'
-      '"chatgpt_account_id":"chatgpt-acc-9",'
-      '"refresh_token":"rt-cc"}}}',
+      '{"tokens":{"refresh_token":"rt-from-codex-app","account_id":"acc-from-codex-app"}}',
     );
     await pumpForm(tester);
     await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
 
-    await tapAutofill(tester, 'oauth-autofill-app');
+    await tapAutofill(tester, 'oauth-autofill-codex');
 
-    expect(fieldText(tester, 'account-refresh-token'), 'rt-cc');
-    expect(
-      fieldText(tester, 'account-account-id'),
-      'chatgpt-acc-9',
-      reason: '取 chatgpt_account_id 而非 CC Switch 内部 account_id',
-    );
+    expect(fieldText(tester, 'account-refresh-token'), 'rt-from-codex-app');
+    expect(fieldText(tester, 'account-account-id'), 'acc-from-codex-app');
     expect(find.text('已填入 Codex App 的登录态'), findsOneWidget);
     await drainToast(tester);
   });
 
-  testWidgets('each button reports only its own source', (tester) async {
-    useTempHome(); // 空目录:两个来源都不存在
+  testWidgets('import never reads CC Switch vault even when present', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    writeCcSwitchVault(
+      at,
+      '{"default_account_id":"internal-1",'
+      '"accounts":{"internal-1":{'
+      '"chatgpt_account_id":"cc-chatgpt-acc",'
+      '"refresh_token":"rt-cc-switch-must-not-be-used"}}}',
+    );
     await pumpForm(tester);
     await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
 
-    await tapAutofill(tester, 'oauth-autofill-app');
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    expect(fieldText(tester, 'account-refresh-token'), isEmpty);
+    expect(fieldText(tester, 'account-account-id'), isEmpty);
     expect(find.textContaining('未找到 Codex App 的登录态'), findsOneWidget);
-    expect(
-      find.textContaining('未找到 codex CLI 的登录态'),
-      findsNothing,
-      reason: 'Codex App 入口不探测、也不汇报 CLI 来源',
-    );
     await drainToast(tester);
 
-    await tapAutofill(tester, 'oauth-autofill-cli');
-    expect(find.textContaining('未找到 codex CLI 的登录态'), findsOneWidget);
-    expect(fieldText(tester, 'account-refresh-token'), isEmpty);
+    writeCodexAuth(
+      at,
+      '{"tokens":{"refresh_token":"rt-real-codex","account_id":"acc-real-codex"}}',
+    );
+    await tapAutofill(tester, 'oauth-autofill-codex');
+    expect(fieldText(tester, 'account-refresh-token'), 'rt-real-codex');
+    expect(fieldText(tester, 'account-account-id'), 'acc-real-codex');
+    expect(fieldText(tester, 'account-refresh-token'), isNot('rt-cc-switch-must-not-be-used'));
     await drainToast(tester);
   });
 
-  testWidgets('parse helpers handle their own shape and reject garbage', (
+  testWidgets('api-key-only auth.json reports no subscription auth', (
+    tester,
+  ) async {
+    final at = useTempHome();
+    writeCodexAuth(at, '{"OPENAI_API_KEY":"sk-x"}');
+    await pumpForm(tester);
+    await selectCascade(tester, vendor: 'OpenAI', billing: '订阅', region: '全球');
+
+    await tapAutofill(tester, 'oauth-autofill-codex');
+
+    expect(fieldText(tester, 'account-refresh-token'), isEmpty);
+    expect(find.textContaining('Codex App: '), findsOneWidget);
+    expect(find.textContaining('API Key 登录'), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('parseCodexAuth handles auth.json and rejects garbage', (
     tester,
   ) async {
     expect(
-      parseCodexCliAuth(
+      parseCodexAuth(
         '{"tokens":{"refresh_token":"rt","account_id":"acc","access_token":"at"}}',
       ),
       ('rt', 'acc'),
       reason: '多余字段忽略,只取登录续期所需两项',
     );
     expect(
-      () => parseCodexCliAuth('"just a string"'),
+      () => parseCodexAuth('"just a string"'),
       throwsA(isA<FormatException>()),
     );
     expect(
-      () => parseCodexCliAuth('{"OPENAI_API_KEY":"sk-x"}'),
+      () => parseCodexAuth('{"OPENAI_API_KEY":"sk-x"}'),
       throwsA(isA<FormatException>()),
       reason: '纯 API Key 登录没有订阅登录态',
     );
     expect(
-      parseCodexAppAuth(
-        '{"default_account_id":"i1","accounts":{"i1":'
-        '{"refresh_token":"rt2","chatgpt_account_id":"cg-2"}}}',
-      ),
-      ('rt2', 'cg-2'),
-      reason: '按 default_account_id 取默认账号',
-    );
-    expect(
-      () => parseCodexAppAuth('{"accounts":{}}'),
+      () => parseCodexAuth('{"tokens":{"refresh_token":"rt"}}'),
       throwsA(isA<FormatException>()),
+      reason: '缺 account_id 不可直接落库',
     );
   });
 

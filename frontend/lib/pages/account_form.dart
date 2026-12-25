@@ -21,21 +21,15 @@ import 'account_form_platform_web.dart'
 String userHomeDir() =>
     platform.environment['USERPROFILE'] ?? platform.environment['HOME'] ?? '';
 
-/// codex CLI 登录态路径(~/.codex/auth.json)。
-String codexCliAuthPath() {
+/// 本机 Codex 登录态路径(~/.codex/auth.json,官方 Codex App 与 codex login 共用)。
+String codexAuthPath() {
   final home = debugCodexHomeOverride ?? userHomeDir();
   return '$home${platform.pathSeparator}.codex${platform.pathSeparator}auth.json';
 }
 
-/// Codex App 登录态路径:桌面应用的 ChatGPT 订阅登录由 CC Switch 保管。
-String codexAppAuthPath() {
-  final home = debugCodexHomeOverride ?? userHomeDir();
-  return '$home${platform.pathSeparator}.cc-switch${platform.pathSeparator}codex_oauth_auth.json';
-}
-
-/// codex CLI auth.json:取 tokens.refresh_token / tokens.account_id;
-/// 只有 OPENAI_API_KEY 说明是 API Key 登录,不是订阅登录。
-(String, String) parseCodexCliAuth(String text) {
+/// 本机 Codex auth.json:取 tokens.refresh_token / tokens.account_id;
+/// 只有 OPENAI_API_KEY 说明是 API Key 登录,不是 ChatGPT 订阅登录。
+(String, String) parseCodexAuth(String text) {
   final decoded = jsonDecode(text);
   final tokens = decoded is Map ? decoded['tokens'] : null;
   final rt = tokens is Map ? tokens['refresh_token'] : null;
@@ -43,22 +37,7 @@ String codexAppAuthPath() {
   if (rt is String && rt.isNotEmpty && id is String && id.isNotEmpty) {
     return (rt, id);
   }
-  throw const FormatException('auth.json 里没有订阅登录态(可能是 API Key 登录)');
-}
-
-/// Codex App 登录态(CC Switch 保管库):取默认账号的 refresh_token 与
-/// chatgpt_account_id(accounts 的 map key 是 CC Switch 内部 id,不能当
-/// ChatGPT account_id 用)。
-(String, String) parseCodexAppAuth(String text) {
-  final decoded = jsonDecode(text);
-  final accounts = decoded is Map ? decoded['accounts'] : null;
-  final acc = accounts is Map ? accounts[decoded['default_account_id']] : null;
-  final rt = acc is Map ? acc['refresh_token'] : null;
-  final id = acc is Map ? acc['chatgpt_account_id'] : null;
-  if (rt is String && rt.isNotEmpty && id is String && id.isNotEmpty) {
-    return (rt, id);
-  }
-  throw const FormatException('登录态里缺少 refresh_token 或 chatgpt_account_id');
+  throw const FormatException('auth.json 里没有订阅登录态(可能是 API Key 登录,请先在 Codex App 登录 ChatGPT)');
 }
 
 /// 测试覆写:指向临时用户目录,避免碰真实用户目录。
@@ -1610,7 +1589,7 @@ class _AccountFormState extends State<AccountForm> {
       configured: hasRefresh,
       configuredHint: '凭据已落库,msu 独立续期与查询额度,不依赖本机登录状态;换账号登录后重新导入整体替换。',
       unconfiguredHint:
-          '导入本机 codex CLI 或 Codex App 的登录态后,msu 独立续期与查询额度,不再依赖本机登录状态。',
+          '导入本机 Codex App 的 ChatGPT 订阅登录态后,msu 独立续期与查询额度,不再依赖本机登录状态。',
       items: [
         _checkItem(
           done: hasRefresh,
@@ -1626,19 +1605,11 @@ class _AccountFormState extends State<AccountForm> {
       buttons: [
         if (!kIsWeb)
           OutlinedButton.icon(
-            key: const ValueKey('oauth-autofill-cli'),
-            icon: const Icon(Icons.terminal_outlined, size: 18),
-            label: const Text('从 codex CLI 导入'),
-            onPressed: () =>
-                _fillFrom('codex CLI', codexCliAuthPath(), parseCodexCliAuth),
-          ),
-        if (!kIsWeb)
-          OutlinedButton.icon(
-            key: const ValueKey('oauth-autofill-app'),
+            key: const ValueKey('oauth-autofill-codex'),
             icon: const Icon(Icons.bolt_outlined, size: 18),
             label: const Text('从 Codex App 导入'),
             onPressed: () =>
-                _fillFrom('Codex App', codexAppAuthPath(), parseCodexAppAuth),
+                _fillFrom('Codex App', codexAuthPath(), parseCodexAuth),
           ),
       ],
       detailsToggleKey: const ValueKey('oauth-details-toggle'),
